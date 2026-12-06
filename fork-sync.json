@@ -13,7 +13,6 @@
         "feature/party-kiosk-link",
         "feature/party-enhancements",
         "feature/party-host-controls",
-        "feature/sonos-airplay-probe",
         "feature/hue-party-modes"
       ],
       "rebase_features": [],
