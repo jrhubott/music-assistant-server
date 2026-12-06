@@ -72,8 +72,8 @@ def _flash_count(levels: list[float]) -> int:
 
 def test_existing_modes_are_kept_first() -> None:
     """The original modes stay available, with Smooth as the default."""
-    assert COLOR_MODES[:4] == ("smooth", "ambient", "flashing", "energetic")
-    assert set(COLOR_MODES[:4]) == set(_MODES)
+    assert COLOR_MODES[:5] == ("smooth", "ambient", "flashing", "energetic", "party")
+    assert set(COLOR_MODES[:5]) == set(_MODES)
     assert set(PARTY_MODES).isdisjoint(_MODES)
 
 

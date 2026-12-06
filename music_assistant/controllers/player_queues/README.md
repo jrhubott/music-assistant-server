@@ -62,8 +62,7 @@ and the targets for playback, and coordinates with several sibling controllers:
   and pre-loading items, and provides the audio-buffer primitive. It also drives next-track buffer
   warming: near the end of the item being streamed, or once a realtime source has delivered all
   of its audio, it calls back into the queue controller to prepare the audio buffer of the item
-  that follows the streamed one. Once a realtime source nears the end of its item, it has the
-  queue controller hint the item that follows to that source, which can play it on gaplessly.
+  that follows the streamed one.
 - **Config Controller (`mass.config`)** — supplies this controller's own core config values
   (default enqueue options and selection modes), read back at enqueue time.
 - **Cache Controller (`mass.cache`)** — persists and restores each queue's `PlayerQueueData` (its
@@ -553,7 +552,10 @@ An album with nothing to play whose own sources give it, or every track it lists
 another streaming service (`AlbumsController.link_playable_copy`) and then played from it. The
 other streaming services the playback user may play from are searched in turn, their own accounts
 first and one account per service, with the strict match the library links albums with; the
-first service that has the album wins. Its copy is stored as a mapping on the album's database
+first service that has the album wins. While the provider proxy is active, the albums MusicBrainz
+links the album's release to (for a library album also those of its release group's single digital
+edition) are tried first, read from the proxy's aggregate only, so the wait gains no MusicBrainz
+request; the search runs when none of them is playable. Its copy is stored as a mapping on the album's database
 row (`store_found_copies`), which is created outside the library and without a media item event
 for an album that has none, so the album's playback listing lists it from then on and playing the
 album again searches nothing. A service found not to have the album is not searched for it again
