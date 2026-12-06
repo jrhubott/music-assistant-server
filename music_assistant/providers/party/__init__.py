@@ -43,7 +43,7 @@ from music_assistant_models.errors import (
 from music_assistant_models.media_items import Track
 
 from music_assistant.constants import CONF_ENABLED
-from music_assistant.controllers.player_queues.helpers import build_queue_item, committed_index
+from music_assistant.controllers.player_queues.helpers import build_queue_item
 from music_assistant.controllers.webserver.helpers.auth_middleware import (
     get_current_token,
     get_current_user,
@@ -51,7 +51,11 @@ from music_assistant.controllers.webserver.helpers.auth_middleware import (
 )
 from music_assistant.helpers import guest_access
 from music_assistant.helpers.config_entries import PLAYBACK_TARGET_TYPES
-from music_assistant.helpers.shared_playback import SharedPlaybackMode, SharedPlaybackSession
+from music_assistant.helpers.shared_playback import (
+    SharedPlaybackMode,
+    SharedPlaybackSession,
+    check_listen_in_access,
+)
 from music_assistant.models.plugin import PluginProvider
 
 if TYPE_CHECKING:
@@ -657,20 +661,21 @@ class PartyPlugin(PluginProvider):
                 "party/config", self.get_party_config, required_scope=Scope.PROVIDERS_READ
             )
         )
-        # Guest action commands - these are called by the guest frontend
+        # Guest action commands - these are called by the guest frontend. Guests hold no
+        # control scope, the handlers check guest access and the feature toggles.
         self._unregister_handles.append(
             self.mass.register_api_command(
-                "party/add_to_queue", self.add_to_queue, required_scope=Scope.QUEUES_CONTROL
+                "party/add_to_queue", self.add_to_queue, required_scope=Scope.QUEUES_READ
             )
         )
         self._unregister_handles.append(
             self.mass.register_api_command(
-                "party/boost_queue_item", self.boost_queue_item, required_scope=Scope.QUEUES_CONTROL
+                "party/boost_queue_item", self.boost_queue_item, required_scope=Scope.QUEUES_READ
             )
         )
         self._unregister_handles.append(
             self.mass.register_api_command(
-                "party/skip", self.skip_current, required_scope=Scope.QUEUES_CONTROL
+                "party/skip", self.skip_current, required_scope=Scope.QUEUES_READ
             )
         )
         self._unregister_handles.append(
@@ -685,19 +690,19 @@ class PartyPlugin(PluginProvider):
         )
         self._unregister_handles.append(
             self.mass.register_api_command(
-                "party/listen_in", self.listen_in, required_scope=Scope.PLAYERS_CONTROL
+                "party/listen_in", self.listen_in, required_scope=Scope.PLAYERS_READ
             )
         )
         self._unregister_handles.append(
             self.mass.register_api_command(
                 "party/stop_listen_in",
                 self.stop_listen_in,
-                required_scope=Scope.PLAYERS_CONTROL,
+                required_scope=Scope.PLAYERS_READ,
             )
         )
         self._unregister_handles.append(
             self.mass.register_api_command(
-                "party/can_listen_in", self.can_listen_in, required_scope=Scope.PLAYERS_CONTROL
+                "party/can_listen_in", self.can_listen_in, required_scope=Scope.PLAYERS_READ
             )
         )
         for command, handler in (
@@ -1012,7 +1017,11 @@ class PartyPlugin(PluginProvider):
                     MediaType.RADIO,
                 ):
                     raise InvalidDataError(f"Cannot add {uri} to queue - not a playable item")
-                queue_item = build_queue_item(queue_id, media_item)  # type: ignore[arg-type]
+                queue_item = build_queue_item(
+                    queue_id,
+                    media_item,  # type: ignore[arg-type]
+                    userid=self.mass.player_queues.queue_data(queue_id).userid,
+                )
                 queue_item.extra_attributes.update(extra_attrs)
                 # Insert after current position if queue has one, otherwise at the start
                 insert_index = (queue.current_index + 1) if queue.current_index is not None else 0
@@ -1094,7 +1103,7 @@ class PartyPlugin(PluginProvider):
 
             if queue.state == PlaybackState.PLAYING:
                 # Use the boundary to avoid moving already-buffered items
-                boundary_index = committed_index(queue)
+                boundary_index = self.mass.player_queues.committed_index(queue_id)
                 current_index = boundary_index if boundary_index is not None else 0
 
                 if item_index <= current_index:
@@ -1250,7 +1259,7 @@ class PartyPlugin(PluginProvider):
         """
         if not self.config.get_value(CONF_ENABLE_GUEST_ACCESS):
             raise InvalidDataError("Party guest access is disabled")
-        self.mass.players.check_player_access(web_player_id)
+        check_listen_in_access(self.mass, web_player_id)
 
         # hold the session lock across resolving and joining the session so a
         # guest can never be attached to a session that is being torn down
@@ -1275,7 +1284,7 @@ class PartyPlugin(PluginProvider):
         :returns: Result dict with success status.
         :raises InsufficientPermissions: if the current user may not use the web player.
         """
-        self.mass.players.check_player_access(web_player_id)
+        check_listen_in_access(self.mass, web_player_id)
         async with self._session_lock:
             if self._session is not None:
                 await self._session.remove_guest_listener(web_player_id)
@@ -1408,8 +1417,7 @@ class PartyPlugin(PluginProvider):
             self._blocked_guests.add(str(guest_key))
             if name := target.extra_attributes.get(ATTR_PARTY_GUEST_NAME):
                 self._blocked_names[str(guest_key)] = str(name)
-            queue = self.mass.player_queues.get(queue_id)
-            boundary = committed_index(queue) if queue else None
+            boundary = self.mass.player_queues.committed_index(queue_id)
             doomed = [
                 item.queue_item_id
                 for index, item in enumerate(items)
@@ -1543,13 +1551,17 @@ class PartyPlugin(PluginProvider):
         media_item = await self.mass.music.get_item_by_uri(uri)
         if not media_item or media_item.media_type not in (MediaType.TRACK, MediaType.RADIO):
             raise InvalidDataError(f"Cannot add {uri} to queue - not a playable item")
-        queue_item = build_queue_item(queue_id, media_item)  # type: ignore[arg-type]
+        queue_item = build_queue_item(
+            queue_id,
+            media_item,  # type: ignore[arg-type]
+            userid=self.mass.player_queues.queue_data(queue_id).userid,
+        )
         async with self._queue_lock:
             queue = self.mass.player_queues.get(queue_id)
             if not queue:
                 raise InvalidDataError(f"Queue not found: {queue_id}")
             items = self.mass.player_queues.items(queue_id)
-            boundary = committed_index(queue)
+            boundary = self.mass.player_queues.committed_index(queue_id)
             insert_index = len(items)
             if play_next:
                 insert_index = 0 if boundary is None else boundary + 1
@@ -1624,8 +1636,7 @@ class PartyPlugin(PluginProvider):
         """
         queue_id = await self._host_queue_id()
         async with self._queue_lock:
-            queue = self.mass.player_queues.get(queue_id)
-            boundary = committed_index(queue) if queue else None
+            boundary = self.mass.player_queues.committed_index(queue_id)
             doomed = [
                 item.queue_item_id
                 for index, item in enumerate(self.mass.player_queues.items(queue_id))
@@ -1834,7 +1845,11 @@ class PartyPlugin(PluginProvider):
             raise InvalidDataError(f"Cannot add {uri} to queue - not a playable item")
 
         # Create a QueueItem from the media item
-        queue_item = build_queue_item(queue_id, media_item)  # type: ignore[arg-type]
+        queue_item = build_queue_item(
+            queue_id,
+            media_item,  # type: ignore[arg-type]
+            userid=self.mass.player_queues.queue_data(queue_id).userid,
+        )
         queue_item.extra_attributes.update(extra_attributes)
 
         # Determine the attribute to scan for when finding the section boundary.
@@ -1859,7 +1874,7 @@ class PartyPlugin(PluginProvider):
             # Use index_in_buffer when playing to avoid inserting before an already-buffered
             # track, which would cause the newly added song to be skipped
             if queue and queue.state in (PlaybackState.PLAYING, PlaybackState.PAUSED):
-                boundary_index = committed_index(queue)
+                boundary_index = self.mass.player_queues.committed_index(queue_id)
                 current_index = boundary_index if boundary_index is not None else 0
             else:
                 current_index = queue.current_index or 0 if queue else 0
@@ -2085,7 +2100,7 @@ class PartyPlugin(PluginProvider):
         queue = self.mass.player_queues.get(queue_id)
         if not queue:
             raise InvalidDataError(f"Queue not found: {queue_id}")
-        boundary = committed_index(queue)
+        boundary = self.mass.player_queues.committed_index(queue_id)
         for index, item in enumerate(self.mass.player_queues.items(queue_id)):
             if item.queue_item_id == queue_item_id:
                 if boundary is not None and index <= boundary:
@@ -2264,8 +2279,7 @@ class PartyPlugin(PluginProvider):
         :param queue_id: The party queue.
         """
         for _ in range(LYRICS_MAX_REMOVED_AT_ONCE):
-            queue = self.mass.player_queues.get(queue_id)
-            boundary = committed_index(queue) if queue else None
+            boundary = self.mass.player_queues.committed_index(queue_id)
             if boundary is None:
                 return
             items = self.mass.player_queues.items(queue_id)

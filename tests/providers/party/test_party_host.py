@@ -45,6 +45,7 @@ def _plugin(items: list[MagicMock] | None = None, voter: str = "token:host") -> 
     plugin.mass.player_queues.get.return_value = MagicMock(
         state=PlaybackState.PLAYING, current_index=0, index_in_buffer=0
     )
+    plugin.mass.player_queues.committed_index.return_value = 0
     plugin.logger = MagicMock()
     plugin.config = MagicMock()
     values = {

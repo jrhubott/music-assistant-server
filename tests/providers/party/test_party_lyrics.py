@@ -58,6 +58,7 @@ def _plugin(items: list[MagicMock] | None = None, required: bool = True) -> Part
         index_in_buffer=0,
         current_item=queue_items[0] if queue_items else None,
     )
+    plugin.mass.player_queues.committed_index.return_value = 0
     plugin.logger = MagicMock()
     plugin.config = MagicMock()
     values = {

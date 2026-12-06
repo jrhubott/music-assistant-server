@@ -206,9 +206,9 @@ async def test_boost_names_an_item_without_requester() -> None:
     named = MagicMock(queue_item_id="named", extra_attributes={ATTR_PARTY_GUEST_NAME: "Alex"})
     cast("MagicMock", plugin.mass.player_queues.items).return_value = [playing, unnamed, named]
 
-    with patch("music_assistant.providers.party.committed_index", return_value=0):
-        await plugin.boost_queue_item("unnamed", guest_name="Sam")
-        await plugin.boost_queue_item("named", guest_name="Sam")
+    cast("MagicMock", plugin.mass.player_queues.committed_index).return_value = 0
+    await plugin.boost_queue_item("unnamed", guest_name="Sam")
+    await plugin.boost_queue_item("named", guest_name="Sam")
 
     assert unnamed.extra_attributes[ATTR_PARTY_GUEST_NAME] == "Sam"
     assert unnamed.extra_attributes[ATTR_PARTY_BOOSTED] is True

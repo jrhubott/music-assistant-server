@@ -59,6 +59,8 @@ from .helpers import cli_clock_time, player_id_to_mac_address
 from .stream import AirPlayStream
 
 if TYPE_CHECKING:
+    from collections.abc import Coroutine
+
     from aiosendspin.server import (
         ExternalStreamStartRequest,
         SendspinClient,
@@ -83,6 +85,11 @@ if TYPE_CHECKING:
 # prefill need (the start lead plus its ~2 s buffer) yet far below a whole-track
 # backlog.
 MAX_DEVICE_BUFFER_SECONDS: float = 8.0
+
+# Added to how far ahead of the audible position a CLI sends audio, for how far
+# ahead of now Sendspin has to clear audio from for the CLI to give all of it
+# back: the time the command needs to reach the binary.
+BRIDGE_REPLACE_MARGIN_MS: int = 300
 
 # How long to keep a connected CLI alive after a sendspin stream ends, waiting
 # for the next stream (seek/next) to reuse it warm. A real stop tears down after
@@ -177,7 +184,7 @@ def sendspin_audible_instant_to_unix_ms(
     Map an audible instant on the Sendspin clock to a unix epoch millisecond.
 
     Sendspin schedules playback on its own monotonic clock (``server.clock.now_us()``)
-    whereas the AirPlay START command uses the cliairplay unix timeline (``cli_clock_time()``).
+    whereas the AirPlay START command uses the cliairplay unix timeline (``cli_clock_time(clock)``).
     The two clocks share no epoch, so only the *offset from now* transfers between
     them: this takes how far ``audible_instant_us`` sits in the future on the
     Sendspin clock and applies that same offset to a unix reading captured at the
@@ -188,7 +195,7 @@ def sendspin_audible_instant_to_unix_ms(
 
     :param audible_instant_us: Sendspin-clock instant the first sample must be audible.
     :param sendspin_now_us: ``sendspin_server.clock.now_us()`` captured now.
-    :param unix_now: ``cli_clock_time()`` captured at the same instant as sendspin_now_us.
+    :param unix_now: ``cli_clock_time(clock)`` captured at the same instant as sendspin_now_us.
     :return: The unix epoch millisecond that coincides with ``audible_instant_us``.
     """
     future_s = (audible_instant_us - sendspin_now_us) / 1_000_000
@@ -211,7 +218,7 @@ def unix_ms_to_sendspin_audible_instant(
 
     :param unix_ms: Unix epoch millisecond to map.
     :param sendspin_now_us: ``sendspin_server.clock.now_us()`` captured now.
-    :param unix_now: ``cli_clock_time()`` captured at the same instant as sendspin_now_us.
+    :param unix_now: ``cli_clock_time(clock)`` captured at the same instant as sendspin_now_us.
     :return: The Sendspin-clock instant (µs) that coincides with ``unix_ms``.
     """
     future_s = unix_ms / 1000 - unix_now
@@ -291,6 +298,10 @@ class SendspinAirPlayBridge:
         self._bridge_client_id: str | None = None
         self._bridge_role: BridgePlayerRole | None = None
         self._is_streaming = False
+        # The chunks of the current Sendspin stream its group has yet to play (Sendspin delivers
+        # up to its whole buffer ahead), so a device that starts again mid-stream starts where
+        # the group plays. They share their audio with the late-join cache of aiosendspin.
+        self._unplayed: deque[AudioChunk] = deque()
         # A transport per device the player plays on, by protocol id: the player itself, or
         # the speakers of its set and the device of the set, which joins after them unheard.
         self._transports: dict[str, _BridgeTransport] = {}
@@ -419,9 +430,13 @@ class SendspinAirPlayBridge:
                 on_mute_change=self._on_mute_change,
                 on_stream_start=self._on_bridge_stream_start,
                 on_stream_end=self._on_bridge_stream_end,
+                on_stream_clear=self._on_bridge_stream_clear,
                 on_explicit_stop=self._on_bridge_explicit_stop,
                 initial_volume=self.airplay_player.volume_level or 25,
                 initial_muted=bool(self.airplay_player.volume_muted),
+            )
+            self._bridge_role.take_timed_clears(
+                self._on_bridge_stream_clear_from, self._replace_lead_ms
             )
             self._bridge_role.setup_audio_requirements()
             self._refresh_bridge_timing()
@@ -499,7 +514,7 @@ class SendspinAirPlayBridge:
             return
         for transport in added:
             transport.joining_late = True
-            transport.restart()
+            transport.restart_mid_stream()
         if any(not transport.silent for transport in added):
             self._renew_silent_retry()
 
@@ -509,7 +524,9 @@ class SendspinAirPlayBridge:
 
         The lead is how far ahead of the audible instant Sendspin schedules the
         first chunk; a kept, already-connected CLI needs less of it than a cold
-        one.
+        one. Sendspin also keeps a clear of the audio from a time on that far
+        ahead, so the lead follows the CLI processes while a stream plays: the
+        shorter one once they play, the longer one again when one starts over.
         """
         if self._bridge_role is None:
             return
@@ -559,11 +576,7 @@ class SendspinAirPlayBridge:
         aiosendspin handles role lifecycle (on_connect, push stream join).
         We clean up any previous stream state before starting a new one.
         """
-        self.logger.debug(
-            "Sendspin stream start request for %s (reason=%s)",
-            self.airplay_player.display_name,
-            request.connection_reason,
-        )
+        self.logger.debug("Sendspin stream start request for %s", self.airplay_player.display_name)
         # Each Sendspin stream gets its own recovery budget: a loss on the
         # previous one says nothing about the device's health on this one. This
         # is settled before anything can return early, so no stream ever
@@ -608,6 +621,7 @@ class SendspinAirPlayBridge:
         sits on the group's timeline. A warm-eligible stream is the exception:
         it is kept so the new media rides its flush-refill instead.
         """
+        self._unplayed.clear()
         # A teardown deferred by an earlier stream end would otherwise fire into
         # the transports armed here, so it is dropped along with the old ones.
         self.mass.cancel_timer(self._teardown_timer_id)
@@ -644,6 +658,27 @@ class SendspinAirPlayBridge:
         # unchanged mute is not a command the controller drops.
         self.mass.create_task(self.airplay_player.volume_mute(muted))
 
+    def _on_bridge_stream_clear(self) -> None:
+        """Drop the audio kept for the stream: Sendspin cleared it, so its group will not play it."""
+        self._unplayed.clear()
+
+    def _on_bridge_stream_clear_from(self, from_us: int) -> None:
+        """
+        Drop the audio from a time on, which Sendspin delivers again with other audio in it.
+
+        :param from_us: The server-clock time Sendspin delivers the audio again from.
+        """
+        self._unplayed = deque(chunk for chunk in self._unplayed if chunk.timestamp_us < from_us)
+        for transport in self._transports.values():
+            transport.clear_from(from_us)
+
+    def _replace_lead_ms(self) -> int:
+        """Return how far ahead of now (ms) audio has to be cleared from for no device to play it."""
+        lead_ms = max(
+            (transport.replace_lead_ms for transport in self._transports.values()), default=0
+        )
+        return lead_ms + BRIDGE_REPLACE_MARGIN_MS if lead_ms else 0
+
     def _on_bridge_stream_end(self) -> None:
         """
         Handle the sendspin stream ending: defer the CLI teardown briefly.
@@ -658,6 +693,7 @@ class SendspinAirPlayBridge:
         window through _on_bridge_explicit_stop.
         """
         self._is_streaming = False
+        self._unplayed.clear()
         for transport in self._transports.values():
             transport.end_stream()
         if self._transport_state_empty():
@@ -758,6 +794,13 @@ class SendspinAirPlayBridge:
         if leader is None or player is None:
             await self._leave_sendspin_session(rejoin=False)
             return
+        if player.active_group:
+            # the other sender takes it out of its group player, as a user does
+            async with players.get_group_and_player_lock(player.player_id):
+                # unless a command that came first restarted the stream
+                if not self._is_streaming:
+                    await players.cmd_ungroup(player.player_id)
+            return
         # Leaving the Sendspin group directly ends a leader's session for every member.
         # The controller hands the queue to a remaining member instead.
         async with players.get_player_lock(leader.player_id, PlayerLockPurpose.PLAYBACK):
@@ -766,6 +809,7 @@ class SendspinAirPlayBridge:
     def _release_streaming(self) -> None:
         """Stop accepting chunks and hand the current transports to the cleanup path."""
         self._is_streaming = False
+        self._unplayed.clear()
         for transport in self._transports.values():
             transport.release()
 
@@ -864,6 +908,13 @@ class SendspinAirPlayBridge:
                     self.airplay_player.display_name,
                 )
                 return
+            if not group.has_active_stream:
+                # a re-join brings the speaker back into a stream that plays on without it
+                self.logger.debug(
+                    "Not re-joining %s: the group it left no longer plays",
+                    self.airplay_player.display_name,
+                )
+                return
             try:
                 await group.add_client(client)
             except Exception as err:  # noqa: BLE001 - a failed re-join attempt is retried
@@ -913,10 +964,36 @@ class SendspinAirPlayBridge:
                 # its SETUP precedes the one of a speaker (measured)
                 continue
             transport.on_chunk(chunk)
+        if self._is_streaming:
+            # kept after the transports took it, or one restarting on it would get it twice
+            self._keep_unplayed(chunk)
+
+    def _keep_unplayed(self, chunk: AudioChunk) -> None:
+        """
+        Keep a chunk until the group played it, and drop the kept chunks it played already.
+
+        :param chunk: The chunk Sendspin delivered.
+        """
+        unplayed = self._unplayed
+        unplayed.append(chunk)
+        now_us = self.sendspin_server.clock.now_us()
+        while unplayed and unplayed[0].timestamp_us + unplayed[0].duration_us <= now_us:
+            unplayed.popleft()
+
+    def _unplayed_after(self, instant_us: int) -> list[AudioChunk]:
+        """
+        Return the kept chunks that end after an instant, in the order Sendspin delivered them.
+
+        :param instant_us: The instant on the Sendspin clock.
+        """
+        return [
+            chunk for chunk in self._unplayed if chunk.timestamp_us + chunk.duration_us > instant_us
+        ]
 
     async def _stop_streaming(self) -> None:
         """Stop streaming (internal, called with lock held)."""
         self._is_streaming = False
+        self._unplayed.clear()
         await asyncio.gather(*(transport.stop() for transport in self._transports.values()))
 
     def _sync_transports(self) -> list[_BridgeTransport]:
@@ -1213,6 +1290,10 @@ class _BridgeTransport:
         # Unix-epoch ms at which byte 0 written to the CLI is audible (0 = unset).
         # Used to pace writes so the device buffer stays bounded (see _cli_writer).
         self._start_unix_ms: int = 0
+        # What the CLI process had been written when its stream was anchored, plus the
+        # audio taken back from it since: the bytes written beyond it are the audio the
+        # CLI holds from the anchor on.
+        self._anchor_bytes_written: int = 0
         self._write_queue: asyncio.Queue[bytes | None] = asyncio.Queue()
         self._writer_task: asyncio.Task[None] | None = None
         # The start that currently owns the transport. Every step of the start path
@@ -1266,6 +1347,14 @@ class _BridgeTransport:
     def anchored(self) -> bool:
         """Return whether the stream of the transport plays on the Sendspin timeline."""
         return self._anchor_settled
+
+    @property
+    def replace_lead_ms(self) -> int:
+        """Return how far ahead of now (ms) the CLI can still give back audio, 0 without a CLI."""
+        if (stream := self._airplay_stream) is None:
+            return 0
+        # a negative sync offset has the device play that much ahead of the timeline
+        return stream.delivery_lead_ms - min(0, self.endpoint.sync_offset_ms)
 
     @property
     def starting(self) -> bool:
@@ -1394,6 +1483,8 @@ class _BridgeTransport:
         self._anchor_settled = False
         self._held_chunks.clear()
         self._held_us = 0
+        if not keep_stream:
+            self._bridge._refresh_bridge_timing()
         # Drain stale audio data from the previous stream
         while not self._write_queue.empty():
             self._write_queue.get_nowait()
@@ -1403,9 +1494,68 @@ class _BridgeTransport:
             self.endpoint.display_name,
         )
 
+    def restart_mid_stream(self) -> None:
+        """
+        Release the current stream and start a fresh one where a late joiner starts.
+
+        The fresh stream starts on the audio the bridge still holds from that instant on, or
+        on the next chunk Sendspin delivers when it holds none. The device of a set is only
+        armed for the next chunk: it starts where its speakers play, once they do.
+        """
+        self.restart()
+        if self.silent:
+            return
+        # where Sendspin starts a cold late joiner: a lost stream no longer runs, and an added
+        # transport has none
+        join_us = self._bridge.sendspin_server.clock.now_us() + BRIDGE_COLD_START_LEAD_MS * 1000
+        if chunks := self._bridge._unplayed_after(join_us):
+            self._set_off_start(chunks[0])
+            for chunk in chunks:
+                self._hold_chunk(chunk)
+
     def end_stream(self) -> None:
         """Forget the write cursor of a Sendspin stream that ended."""
         self._queued_frames = 0
+
+    def clear_from(self, from_us: int) -> None:
+        """
+        Drop the audio from a server-clock time on, which Sendspin delivers again.
+
+        Audio the CLI was written already is taken back from it. What the CLI sent to the
+        device by then plays as it was, and the audio delivered again follows it in time.
+
+        :param from_us: The server-clock time Sendspin delivers the audio again from.
+        """
+        if not self._anchor_settled:
+            self._held_chunks = deque(
+                chunk for chunk in self._held_chunks if chunk.timestamp_us < from_us
+            )
+            self._held_us = sum(chunk.duration_us for chunk in self._held_chunks)
+            return
+        cut_frames = max(0, round((from_us - self._drop_until_us) * BRIDGE_SAMPLE_RATE / 1_000_000))
+        if cut_frames >= self._queued_frames:
+            return
+        bytes_per_frame = BRIDGE_CHANNELS * BRIDGE_BYTES_PER_SAMPLE
+        written_frames = self._written_bytes() // bytes_per_frame
+        keep_bytes = max(0, cut_frames - written_frames) * bytes_per_frame
+        for _ in range(self._write_queue.qsize()):
+            data = self._write_queue.get_nowait()
+            if data is None:
+                self._write_queue.put_nowait(None)
+            elif keep_bytes:
+                self._write_queue.put_nowait(data[:keep_bytes])
+                keep_bytes -= min(keep_bytes, len(data))
+        self._queued_frames = cut_frames
+        if cut_frames < written_frames and (stream := self._airplay_stream) is not None:
+            tail_bytes = (written_frames - cut_frames) * bytes_per_frame
+            # the tail as of now: the writer goes on from the cut, with no write in between
+            take_back = stream.replace_written_audio(tail_bytes)
+            self._anchor_bytes_written += tail_bytes
+            self.mass.create_task(
+                self._take_back_written_audio(
+                    stream, self._airplay_stream_start_task, tail_bytes, take_back
+                )
+            )
 
     def on_chunk(self, chunk: AudioChunk) -> None:
         """Handle an audio chunk from the Sendspin PushStream of the bridge."""
@@ -1435,29 +1585,7 @@ class _BridgeTransport:
                 return
 
         if self._airplay_stream_start_task is None:
-            # Provisionally anchor byte 0 to the instant Sendspin scheduled for the
-            # first chunk it actually delivered, which keeps the bridge on the group's
-            # shared timeline. That instant is at least the bridge lead ahead of now,
-            # because that is what _refresh_bridge_timing reports as
-            # required_lead_time_ms:
-            #   * fresh track  -> the first chunk IS file position 0, so an anchor on
-            #     its own scheduled instant has no audio ahead of it to discard and
-            #     the intro is kept;
-            #   * late join     -> the first chunk is the catch-up target, i.e. the
-            #     group's current playback position, so the joiner lands in sync.
-            # _anchor_stream re-bases this onto the instant the binary acks.
-            self._drop_until_us = chunk.timestamp_us
-            if self.silent:
-                # The device of a set is fed silence, so it starts where its speakers play
-                # now: the chunks Sendspin delivers can run seconds ahead of that.
-                self._drop_until_us = self._bridge.sendspin_server.clock.now_us()
-            # Started on the next loop iteration so the handle below is published
-            # first: the start path compares itself against that handle to tell
-            # whether it still owns the transport, and an eager start would run its
-            # first checks while the handle is still unset.
-            self._airplay_stream_start_task = self.mass.create_task(
-                self._start_protocol_from_chunk(), eager_start=False
-            )
+            self._set_off_start(chunk)
 
         if not self._anchor_settled:
             # The binary has not acked its anchor yet, and that ack moves
@@ -1736,7 +1864,7 @@ class _BridgeTransport:
             timeout=AIRPLAY_CLOCK_READY_TIMEOUT_MS / 1000
         )
         sendspin_now_us = self._bridge.sendspin_server.clock.now_us()
-        unix_now = cli_clock_time()
+        unix_now = cli_clock_time(self.mass.timeline_clock)
         now_ms = int(unix_now * 1000)
         # The instant Sendspin wants the first chunk we hold to be audible; the
         # anchor never precedes it, so nothing Sendspin scheduled is thrown away.
@@ -1800,7 +1928,7 @@ class _BridgeTransport:
         # The command carries the device's sync offset; the group timeline does not.
         acked_timeline_ms = acked_adjusted - adjust_ms
         sendspin_now_us = self._bridge.sendspin_server.clock.now_us()
-        unix_now = cli_clock_time()
+        unix_now = cli_clock_time(self.mass.timeline_clock)
         anchor_us = unix_ms_to_sendspin_audible_instant(
             acked_timeline_ms, sendspin_now_us, unix_now
         )
@@ -1808,6 +1936,7 @@ class _BridgeTransport:
         self._start_unix_ms = acked_adjusted
         self._drop_until_us = anchor_us
         self._queued_frames = 0
+        self._anchor_bytes_written = stream.audio_bytes_written
         # A START re-anchors the binary's playout from scratch and zeroes the
         # total it reports, so the bridge's baseline starts over with it.
         self._applied_shift_seconds = 0.0
@@ -1815,6 +1944,7 @@ class _BridgeTransport:
         self._anchor_settled = True
         self._started = True
         self.joining_late = False
+        self._bridge._refresh_bridge_timing()
         # Replay what arrived while the anchor was being settled before yielding
         # to the loop, so the backlog stays ahead of whatever _on_audio_chunk
         # delivers next.
@@ -2003,10 +2133,42 @@ class _BridgeTransport:
             "AirPlay transport for %s was lost mid-stream, re-joining the Sendspin timeline",
             self.endpoint.display_name,
         )
-        self.restart()
+        self.restart_mid_stream()
         # the device of the set resets its session when a speaker of it sets up again (measured)
         self._bridge._renew_silent_retry()
         return True
+
+    def _set_off_start(self, chunk: AudioChunk) -> None:
+        """
+        Set off the start of the stream, provisionally anchored on the chunk it starts on.
+
+        :param chunk: The first chunk of the stream.
+        """
+        # Provisionally anchor byte 0 to the instant Sendspin scheduled for the
+        # first chunk it actually delivered, which keeps the bridge on the group's
+        # shared timeline. That instant is at least the bridge lead ahead of now,
+        # because that is what _refresh_bridge_timing reports as
+        # required_lead_time_ms:
+        #   * fresh track  -> the first chunk IS file position 0, so an anchor on
+        #     its own scheduled instant has no audio ahead of it to discard and
+        #     the intro is kept;
+        #   * late join     -> the first chunk is the catch-up target, i.e. the
+        #     group's current playback position, so the joiner lands in sync;
+        #   * restart mid-stream -> the first chunk the bridge still holds from the
+        #     cold start lead on, where a late join starts.
+        # _anchor_stream re-bases this onto the instant the binary acks.
+        self._drop_until_us = chunk.timestamp_us
+        if self.silent:
+            # The device of a set is fed silence, so it starts where its speakers play
+            # now: the chunks Sendspin delivers can run seconds ahead of that.
+            self._drop_until_us = self._bridge.sendspin_server.clock.now_us()
+        # Started on the next loop iteration so the handle below is published
+        # first: the start path compares itself against that handle to tell
+        # whether it still owns the transport, and an eager start would run its
+        # first checks while the handle is still unset.
+        self._airplay_stream_start_task = self.mass.create_task(
+            self._start_protocol_from_chunk(), eager_start=False
+        )
 
     def _hold_chunk(self, chunk: AudioChunk) -> None:
         """
@@ -2105,7 +2267,6 @@ class _BridgeTransport:
         ahead of the start anchor, desynchronising playback.
         """
         bytes_per_second = BRIDGE_SAMPLE_RATE * BRIDGE_CHANNELS * BRIDGE_BYTES_PER_SAMPLE
-        bytes_written = 0
         try:
             # Wait for any pending cleanup from a previous stream to complete
             # so we don't write to a stale/dead protocol.
@@ -2129,6 +2290,20 @@ class _BridgeTransport:
                     self._bridge._on_transport_failed(self)
                 return
             while True:
+                # Keep the device buffered at most MAX_DEVICE_BUFFER_SECONDS ahead of
+                # real time so a late joiner's catch-up backlog is fed gradually rather
+                # than dumped into the CLI ahead of its start anchor (which desyncs it).
+                # Waited out before the next audio is taken off the queue, where a clear
+                # from a time on still reaches it.
+                if self._start_unix_ms and self._airplay_stream:
+                    ahead = device_buffer_ahead_seconds(
+                        self._start_unix_ms,
+                        self._written_bytes(),
+                        bytes_per_second,
+                        cli_clock_time(self.mass.timeline_clock),
+                    )
+                    if ahead > MAX_DEVICE_BUFFER_SECONDS:
+                        await asyncio.sleep(ahead - MAX_DEVICE_BUFFER_SECONDS)
                 data = await self._write_queue.get()
                 if not self._airplay_stream:
                     if data is None:
@@ -2138,22 +2313,64 @@ class _BridgeTransport:
                     with suppress(Exception):
                         await self._airplay_stream.write_audio_eof()
                     return
-                # Keep the device buffered at most MAX_DEVICE_BUFFER_SECONDS ahead of
-                # real time so a late joiner's catch-up backlog is fed gradually rather
-                # than dumped into the CLI ahead of its start anchor (which desyncs it).
-                if self._start_unix_ms:
-                    ahead = device_buffer_ahead_seconds(
-                        self._start_unix_ms, bytes_written, bytes_per_second, cli_clock_time()
-                    )
-                    if ahead > MAX_DEVICE_BUFFER_SECONDS:
-                        await asyncio.sleep(ahead - MAX_DEVICE_BUFFER_SECONDS)
                 with suppress(Exception):
                     await self._airplay_stream.write_audio(data)
-                    bytes_written += len(data)
         finally:
             # Only clear if this writer is still the active one.
             if self._writer_task is asyncio.current_task():
                 self._writer_task = None
+
+    def _written_bytes(self) -> int:
+        """Return how many bytes of audio the CLI holds from the anchor of its stream on."""
+        if (stream := self._airplay_stream) is None:
+            return 0
+        return stream.audio_bytes_written - self._anchor_bytes_written
+
+    async def _take_back_written_audio(
+        self,
+        stream: AirPlayStream,
+        start_task: asyncio.Task[None] | None,
+        tail_bytes: int,
+        take_back: Coroutine[Any, Any, int | None],
+    ) -> None:
+        """
+        Have the CLI give back the audio it was written last, and start over when it does not.
+
+        :param stream: The stream the audio was written to.
+        :param start_task: The start that anchored the stream the audio was written for.
+        :param tail_bytes: How much audio is taken back, counted back from its end.
+        :param take_back: Has the stream take that audio back (see replace_written_audio).
+        """
+        late_bytes = await take_back
+        if self._airplay_stream is not stream or self._airplay_stream_start_task is not start_task:
+            # a newer start anchors the stream on the audio as it is now
+            return
+        bytes_per_second = BRIDGE_SAMPLE_RATE * BRIDGE_CHANNELS * BRIDGE_BYTES_PER_SAMPLE
+        if late_bytes is None:
+            if not stream.running:
+                # a CLI that is gone is recovered from with the next chunk
+                return
+            # the audio written since plays late by what was not taken back
+            self.logger.warning(
+                "%s did not give back %.0f ms of audio that was replaced, "
+                "re-joining the Sendspin timeline",
+                self.endpoint.display_name,
+                tail_bytes * 1000 / bytes_per_second,
+            )
+            self.restart_mid_stream()
+            return
+        self.logger.debug(
+            "%s gave back %.0f ms of audio that was replaced",
+            self.endpoint.display_name,
+            (tail_bytes - late_bytes) * 1000 / bytes_per_second,
+        )
+        if late_bytes:
+            self.logger.warning(
+                "%s had sent %.0f ms of the audio that was replaced already, "
+                "and plays that as it was",
+                self.endpoint.display_name,
+                late_bytes * 1000 / bytes_per_second,
+            )
 
     def _detach_stream_state(
         self,
@@ -2191,4 +2408,5 @@ class _BridgeTransport:
         self._held_us = 0
         while not self._write_queue.empty():
             self._write_queue.get_nowait()
+        self._bridge._refresh_bridge_timing()
         return stream, writer_task, start_task
