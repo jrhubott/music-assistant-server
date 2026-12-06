@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from typing import Final
 
+from music_assistant.providers.sendspin_lights.analyzer import COLOR_MODES as ANALYZER_COLOR_MODES
+from music_assistant.providers.sendspin_lights.party_modes import PARTY_MODES
+
 CONF_BACKEND: Final[str] = "backend"
 CONF_ZIGBEE_NAME: Final[str] = "zigbee_name"
 # the ZHA lamps as "<ieee>/<zones>" strings, in the order of their channels
@@ -25,22 +28,13 @@ BACKEND_ZHA: Final[str] = "zha"
 
 # Visualization modes; first entry is the default. Used to build the config
 # options and to migrate away orphaned stored values from older versions.
-PARTY_MODES: Final[tuple[str, ...]] = (
-    "party_auto",
-    "chase",
-    "shockwave",
-    "color_slam",
-    "two_tone",
-    "rhythm_section",
-    "confetti",
-    "warm_up",
-)
-COLOR_MODES: Final[tuple[str, ...]] = ("smooth", "ambient", "flashing", "energetic", *PARTY_MODES)
+# The party modes are offered by Hue only, on top of the shared analyzer modes.
+COLOR_MODES: Final[tuple[str, ...]] = (*ANALYZER_COLOR_MODES, *PARTY_MODES)
 DEFAULT_COLOR_MODE: Final[str] = COLOR_MODES[0]
 
-PARTY_LIGHT_RANGES: Final[tuple[str, ...]] = ("moody", "balanced", "bright")
-DEFAULT_PARTY_LIGHT_RANGE: Final[str] = "balanced"
-DEFAULT_PARTY_FULL_WHITE: Final[bool] = False
+# Cap below 1.0 so Hue Color bulbs don't push to the gamut edge where the
+# firmware can fall back to off-color (sometimes green) interpolation.
+PALETTE_CEILING: Final[float] = 0.85
 
 DEFAULT_BRIGHTNESS: Final[int] = 100
 
@@ -56,7 +50,7 @@ HUE_DEVICE_TYPE: Final[str] = "music_assistant#hue_entertainment"
 
 # 17 mel bins over 20-20kHz: enough resolution to map distinct bands to lights
 # while keeping the per-frame payload small (bin ~10 ≈ 3.5kHz is the musical
-# ceiling, see _CHANNEL_BIN_MAX in the analyzer).
+# ceiling, see _CHANNEL_BIN_MAX in sendspin_lights.analyzer).
 SPECTRUM_BINS: Final[int] = 17
 SPECTRUM_SCALE: Final = "mel"
 SPECTRUM_F_MIN: Final[int] = 20

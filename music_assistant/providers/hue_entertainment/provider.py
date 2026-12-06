@@ -18,6 +18,11 @@ from music_assistant_models.enums import ConfigEntryType
 from zeroconf import ServiceStateChange
 
 from music_assistant.models.plugin import PluginProvider
+from music_assistant.providers.sendspin_lights.party_modes import (
+    DEFAULT_PARTY_FULL_WHITE,
+    DEFAULT_PARTY_LIGHT_RANGE,
+    PARTY_LIGHT_RANGES,
+)
 
 from .bridge import HueEntertainmentBridgeManager
 from .constants import (
@@ -37,9 +42,6 @@ from .constants import (
     DEFAULT_BRIGHTNESS,
     DEFAULT_COLOR_MODE,
     DEFAULT_HUE_LATENCY_MS,
-    DEFAULT_PARTY_FULL_WHITE,
-    DEFAULT_PARTY_LIGHT_RANGE,
-    PARTY_LIGHT_RANGES,
 )
 from .settings import (
     get_brightness,
@@ -172,7 +174,7 @@ class HueEntertainmentProvider(PluginProvider):
                 )
             await self._bridge_manager.setup_bridges([HueAreaTarget(self, a) for a in areas])
             self.available = True
-        except Exception as err:
+        except Exception as err:  # noqa: BLE001 - any failure marks the bridge unavailable
             self.logger.error("Failed to initialize Hue bridge at %s: %s", host, err)
             self.available = False
 
@@ -251,7 +253,7 @@ class HueEntertainmentProvider(PluginProvider):
                     await self._bridge_manager.setup_bridges(
                         [HueAreaTarget(self, a) for a in areas]
                     )
-                except Exception as err:
+                except Exception as err:  # noqa: BLE001 - a failed reinit must not break the update
                     self.logger.warning("Failed to reinitialize bridges: %s", err)
 
     async def update_config(self, config: ProviderConfig, changed_keys: set[str]) -> None:

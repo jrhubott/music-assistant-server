@@ -4,6 +4,12 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from music_assistant.providers.sendspin_lights.party_modes import (
+    DEFAULT_PARTY_FULL_WHITE,
+    DEFAULT_PARTY_LIGHT_RANGE,
+    PARTY_LIGHT_RANGES,
+)
+
 from .constants import (
     CONF_BRIGHTNESS,
     CONF_COLOR_MODE,
@@ -13,9 +19,6 @@ from .constants import (
     DEFAULT_BRIGHTNESS,
     DEFAULT_COLOR_MODE,
     DEFAULT_HUE_LATENCY_MS,
-    DEFAULT_PARTY_FULL_WHITE,
-    DEFAULT_PARTY_LIGHT_RANGE,
-    PARTY_LIGHT_RANGES,
 )
 
 if TYPE_CHECKING:

@@ -10,9 +10,10 @@ import pytest
 from aiosendspin.models.visualizer import BeatTiming
 from hue_entertainment import LightChannel
 
-from music_assistant.providers.hue_entertainment.analyzer import _MODES, HueAudioAnalyzer
-from music_assistant.providers.hue_entertainment.constants import COLOR_MODES, PARTY_MODES
-from music_assistant.providers.hue_entertainment.party_modes import (
+from music_assistant.providers.hue_entertainment.constants import COLOR_MODES
+from music_assistant.providers.sendspin_lights.analyzer import _MODES, AudioAnalyzer
+from music_assistant.providers.sendspin_lights.party_modes import (
+    PARTY_MODES,
     BeatEvent,
     PartyEngine,
     _FlashLimiter,
@@ -79,7 +80,7 @@ def test_existing_modes_are_kept_first() -> None:
 @pytest.mark.parametrize("mode", ["smooth", "ambient", "flashing", "energetic"])
 def test_existing_modes_ignore_the_party_engine(mode: str) -> None:
     """An original mode never renders through the party engine."""
-    analyzer = HueAudioAnalyzer(_row(3), color_mode=mode)
+    analyzer = AudioAnalyzer(_row(3), color_mode=mode)
     analyzer.push_beats(_beats(8))
     analyzer._party.render = None  # type: ignore[assignment,method-assign]
     assert len(analyzer.render(750_000)) == 3
@@ -90,7 +91,7 @@ def test_existing_modes_ignore_the_party_engine(mode: str) -> None:
 def test_party_modes_render_every_light(mode: str, count: int) -> None:
     """Every mode gives valid colors with and without a beat schedule."""
     for with_beats in (True, False):
-        analyzer = HueAudioAnalyzer(_row(count), color_mode=mode)
+        analyzer = AudioAnalyzer(_row(count), color_mode=mode)
         if with_beats:
             analyzer.push_beats(_beats(40))
         else:
@@ -106,7 +107,7 @@ def test_party_modes_render_every_light(mode: str, count: int) -> None:
 @pytest.mark.parametrize("mode", PARTY_MODES)
 def test_party_modes_respect_brightness_setting(mode: str) -> None:
     """The brightness setting scales party output."""
-    analyzer = HueAudioAnalyzer(_row(3), color_mode=mode, brightness=0)
+    analyzer = AudioAnalyzer(_row(3), color_mode=mode, brightness=0)
     analyzer.push_beats(_beats(8))
     commands = analyzer.render(500_000)
     assert all(c.red == c.green == c.blue == 0 for c in commands)
@@ -300,7 +301,7 @@ def test_party_auto_ignores_a_short_gap_at_the_same_level() -> None:
 
 def test_switching_to_a_party_mode_keeps_queued_audio() -> None:
     """Frames queued before a live mode change still feed the look-ahead."""
-    analyzer = HueAudioAnalyzer(_row(2))
+    analyzer = AudioAnalyzer(_row(2))
     analyzer.apply_spectrum([1000] * 17, 1_000_000)
     analyzer.update_settings(color_mode="party_auto")
     assert len(analyzer._party._future) == 1
@@ -308,7 +309,7 @@ def test_switching_to_a_party_mode_keeps_queued_audio() -> None:
 
 def test_seek_resets_party_state() -> None:
     """A seek clears the bar position and the queued audio."""
-    analyzer = HueAudioAnalyzer(_row(2), color_mode="chase")
+    analyzer = AudioAnalyzer(_row(2), color_mode="chase")
     analyzer.push_beats(_beats(8))
     analyzer.apply_spectrum([1000] * 17, 5_000_000)
     analyzer.render(1_000_000)
@@ -452,7 +453,7 @@ def test_track_change_keeps_the_energy_of_a_drop() -> None:
 
 def test_first_beats_of_a_track_mark_its_start() -> None:
     """Only the first schedule segment after a clear sets the track start."""
-    analyzer = HueAudioAnalyzer(_row(2), color_mode="party_auto")
+    analyzer = AudioAnalyzer(_row(2), color_mode="party_auto")
     analyzer.push_beats(_beats(4))
     analyzer.push_beats([BeatTiming(timestamp_us=9_000_000, is_downbeat=True)])
     assert analyzer._party._track_start_us == 0
@@ -460,7 +461,7 @@ def test_first_beats_of_a_track_mark_its_start() -> None:
 
 def test_light_range_updates_live() -> None:
     """Changing the setting reaches the engine without a restart."""
-    analyzer = HueAudioAnalyzer(_row(2), color_mode="party_auto")
+    analyzer = AudioAnalyzer(_row(2), color_mode="party_auto")
     analyzer.update_settings(light_range="bright")
     assert analyzer._party._profile.peak == pytest.approx(0.65)
 
@@ -504,6 +505,6 @@ def test_full_white_leaves_other_party_modes_alone(mode: str) -> None:
 
 def test_full_white_updates_live() -> None:
     """Changing the setting reaches the engine without a restart."""
-    analyzer = HueAudioAnalyzer(_row(2), color_mode="party_auto")
+    analyzer = AudioAnalyzer(_row(2), color_mode="party_auto")
     analyzer.update_settings(full_white=True)
     assert max(analyzer._party._hit_white) == 1.0
