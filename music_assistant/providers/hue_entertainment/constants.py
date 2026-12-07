@@ -21,6 +21,8 @@ CONF_COLOR_MODE: Final[str] = "color_mode"
 CONF_HUE_LATENCY_MS: Final[str] = "hue_latency_ms"
 CONF_PARTY_LIGHT_RANGE: Final[str] = "party_light_range"
 CONF_PARTY_FULL_WHITE: Final[str] = "party_full_white"
+CONF_PARTY_VIVID_COLORS: Final[str] = "party_vivid_colors"
+CONF_PARTY_COLOR_HOP: Final[str] = "party_color_hop"
 
 # Where the lights are streamed to; an instance without a stored backend uses the Hue bridge.
 BACKEND_HUE_BRIDGE: Final[str] = "hue_bridge"

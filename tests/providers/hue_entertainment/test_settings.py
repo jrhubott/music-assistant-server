@@ -18,8 +18,10 @@ from music_assistant.providers.hue_entertainment.constants import (
     CONF_BRIGHTNESS,
     CONF_COLOR_MODE,
     CONF_HUE_LATENCY_MS,
+    CONF_PARTY_COLOR_HOP,
     CONF_PARTY_FULL_WHITE,
     CONF_PARTY_LIGHT_RANGE,
+    CONF_PARTY_VIVID_COLORS,
     DEFAULT_BRIGHTNESS,
     DEFAULT_COLOR_MODE,
     DEFAULT_HUE_LATENCY_MS,
@@ -28,8 +30,10 @@ from music_assistant.providers.hue_entertainment.settings import (
     get_brightness,
     get_color_mode,
     get_hue_latency_ms,
+    get_party_color_hop,
     get_party_full_white,
     get_party_light_range,
+    get_party_vivid_colors,
 )
 
 
@@ -105,3 +109,21 @@ def test_get_party_light_range(stored: str | None, expected: str) -> None:
 def test_get_party_full_white(stored: ConfigValueType, expected: bool) -> None:
     """Full-power white is off unless it was turned on."""
     assert get_party_full_white(_config(**{CONF_PARTY_FULL_WHITE: stored})) is expected
+
+
+@pytest.mark.parametrize(
+    ("stored", "expected"),
+    [(True, True), (False, False), ("true", True), ("false", False), (None, False)],
+)
+def test_get_party_vivid_colors(stored: ConfigValueType, expected: bool) -> None:
+    """Vivid colors are off unless they were turned on."""
+    assert get_party_vivid_colors(_config(**{CONF_PARTY_VIVID_COLORS: stored})) is expected
+
+
+@pytest.mark.parametrize(
+    ("stored", "expected"),
+    [(True, True), (False, False), ("true", True), ("false", False), (None, False)],
+)
+def test_get_party_color_hop(stored: ConfigValueType, expected: bool) -> None:
+    """Color hop is off unless it was turned on."""
+    assert get_party_color_hop(_config(**{CONF_PARTY_COLOR_HOP: stored})) is expected

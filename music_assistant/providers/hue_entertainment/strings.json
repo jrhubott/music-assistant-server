@@ -88,6 +88,14 @@
       "label": "Full-power white hits",
       "description": "Run Party Auto's white flashes and blinders at 100% instead of 85%. Colors stay at 85% to keep them accurate."
     },
+    "party_vivid_colors": {
+      "label": "Vivid colors",
+      "description": "Party Auto uses vivid, fully saturated colors in a random order instead of the album colors. The colors change with every track."
+    },
+    "party_color_hop": {
+      "label": "Color hop",
+      "description": "Party Auto also uses a color hop look in grooves and peaks: each light shows its own color, fading to the next one every 8 beats, with a pulse on the beat."
+    },
     "hue_latency_ms": {
       "label": "Light latency (ms)",
       "description": "Milliseconds to render light updates ahead of the audio, to offset the delay of the Hue bridge or the Zigbee network. Increase if the lights lag the music, decrease if they run ahead of it."

@@ -65,7 +65,7 @@ Music Assistant runs one Zigbee stream at a time: a start takes it over from the
 
 The modes from Party Auto on live in `sendspin_lights/party_modes.py`, next to the shared analyzer; only Hue offers them. They limit each light to three flashes per second and keep a dim floor so the room never goes fully dark. Party Auto reads the audio features queued ahead of the playhead to see a drop coming, cancels a drop whose jump in energy does not last, and ignores the jump at the start of a new track.
 
-Party Auto ties brightness to the song's energy: dark breakdowns with one slow accent, grooves that alternate bright and dark phrases, bright peaks with a short blinder every 16 bars, and a drop that holds the room in a contrasting color before easing into Shockwave. The `party_light_range` setting shifts these levels.
+Party Auto ties brightness to the song's energy: dark breakdowns with one slow accent, grooves that alternate bright and dark phrases, bright peaks with a short blinder every 16 bars, and a drop that holds the room in a contrasting color before easing into Shockwave. The `party_light_range` setting shifts these levels. With `party_vivid_colors` on, every Party Auto look draws from the Party mode's twelve vivid colors instead of the album colors. With `party_color_hop` on, Party Auto also rotates through a color hop look in grooves and peaks, like the Party mode but within Party Auto's section levels, blinders and flash limit.
 
 ## Hue streaming layer
 
@@ -110,6 +110,8 @@ The setup flow asks for the backend (`backend`: `hue_bridge` or `zha`), then pai
 | `color_mode` | String | smooth | Visualization mode (smooth / ambient / flashing / energetic / party / party_auto / chase / shockwave / color_slam / two_tone / rhythm_section / confetti / warm_up) |
 | `party_light_range` | String | balanced | How bright Party Auto runs (moody / balanced / bright) |
 | `party_full_white` | Boolean | false | Run Party Auto's white flashes and blinders at 100% instead of 85% |
+| `party_vivid_colors` | Boolean | false | Party Auto uses the Party mode's vivid colors in a random order, new for every track, instead of the album colors |
+| `party_color_hop` | Boolean | false | Party Auto adds a color hop look to its grooves and peaks: a color per light, fading to the next every 8 beats, with a beat pulse |
 | `hue_latency_ms` | Integer | 20 | Lead time lights render ahead of the playhead (0-3000) |
 
 ## Quick Setup

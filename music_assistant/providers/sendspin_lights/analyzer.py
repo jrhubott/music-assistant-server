@@ -19,8 +19,10 @@ from typing import TYPE_CHECKING
 
 from .models import LightColor
 from .party_modes import (
+    DEFAULT_PARTY_COLOR_HOP,
     DEFAULT_PARTY_FULL_WHITE,
     DEFAULT_PARTY_LIGHT_RANGE,
+    DEFAULT_PARTY_VIVID_COLORS,
     PARTY_MODES,
     BeatEvent,
     PartyEngine,
@@ -336,6 +338,8 @@ class AudioAnalyzer:
         palette_ceiling: float = 1.0,
         light_range: str = DEFAULT_PARTY_LIGHT_RANGE,
         full_white: bool = DEFAULT_PARTY_FULL_WHITE,
+        vivid_colors: bool = DEFAULT_PARTY_VIVID_COLORS,
+        color_hop: bool = DEFAULT_PARTY_COLOR_HOP,
         seed: int | None = None,
     ) -> None:
         """
@@ -348,7 +352,9 @@ class AudioAnalyzer:
         ``color_mode`` selects a preset bundle from `_MODES` (defaults to
         `DEFAULT_MODE` when unknown); reactivity is governed by that preset.
         ``light_range`` sets how bright Party Auto runs, and ``full_white`` runs its
-        white flashes and blinders at full power.
+        white flashes and blinders at full power. ``vivid_colors`` gives Party Auto the
+        party mode's vivid random colors instead of the album colors, and ``color_hop``
+        adds the color hop look to Party Auto's grooves and peaks.
         """
         self._channels = channels
         self._color_mode = color_mode
@@ -390,7 +396,10 @@ class AudioAnalyzer:
         self._peak_boost: float = 0.0
         self._peak_set_at_us: int | None = None
         self._last_peak_us: int | None = None
-        self._party = PartyEngine(channels, light_range=light_range, full_white=full_white)
+        self._party = PartyEngine(
+            channels, light_range=light_range, full_white=full_white, color_hop=color_hop
+        )
+        self._vivid_colors = vivid_colors
 
         # Peak-driven palette walker. Used only when no beat schedule is
         # active; each consumed onset advances the position by one palette
@@ -403,6 +412,7 @@ class AudioAnalyzer:
         self._party_sequence: list[int] = []
         self._party_hue_shift = self._rng.random()
         self._party_palette_cache: tuple[float, list[tuple[float, float, float]]] | None = None
+        self._vivid_palette_cache: tuple[float, list[tuple[float, float, float]]] | None = None
         self._party_peak_position: float = 0.0
 
         # Spatial layout — cached once because channel positions don't change
@@ -416,8 +426,14 @@ class AudioAnalyzer:
         brightness: int | None = None,
         light_range: str | None = None,
         full_white: bool | None = None,
+        vivid_colors: bool | None = None,
+        color_hop: bool | None = None,
     ) -> None:
         """Update settings without reset."""
+        if vivid_colors is not None:
+            self._vivid_colors = vivid_colors
+        if color_hop is not None:
+            self._party.set_color_hop(color_hop)
         if light_range is not None:
             self._party.set_light_range(light_range)
         if full_white is not None:
@@ -566,15 +582,30 @@ class AudioAnalyzer:
         beat = None
         if prior is not None and next_beat is not None and segment is not None and segment > 0:
             beat = BeatEvent(prior.timestamp_us, prior.is_downbeat, segment)
+        vivid = self._vivid_colors and self._color_mode == "party_auto"
         colors = self._party.render(
             self._color_mode,
             now_us,
-            self._album_party_palette(),
+            self._vivid_party_palette() if vivid else self._album_party_palette(),
             self._spectrum,
             beat,
             self._last_peak_us,
         )
         return self._fill_per_channel(colors, self._brightness, None)
+
+    def _vivid_party_palette(self) -> list[tuple[float, float, float]]:
+        """Return the party mode's vivid colors in this track's random order, for Party Auto."""
+        shift = self._party_hue_shift
+        if self._vivid_palette_cache is None or self._vivid_palette_cache[0] != shift:
+            colors = [
+                colorsys.hsv_to_rgb((_PARTY_HUES[self._party_index(i)] + shift) % 1.0, 1.0, 1.0)
+                for i in range(len(_PARTY_HUES))
+            ]
+            self._vivid_palette_cache = (
+                shift,
+                _equalize_palette(colors, 1.0, self._palette_ceiling),
+            )
+        return self._vivid_palette_cache[1]
 
     def _album_party_palette(self) -> list[tuple[float, float, float]]:
         """Return the album colors pushed to full saturation, with at least two distinct hues."""

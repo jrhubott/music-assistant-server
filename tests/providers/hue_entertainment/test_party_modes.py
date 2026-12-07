@@ -14,6 +14,7 @@ from music_assistant.providers.hue_entertainment.constants import COLOR_MODES
 from music_assistant.providers.sendspin_lights.analyzer import _MODES, AudioAnalyzer
 from music_assistant.providers.sendspin_lights.party_modes import (
     PARTY_MODES,
+    RGB,
     BeatEvent,
     PartyEngine,
     _FlashLimiter,
@@ -508,3 +509,117 @@ def test_full_white_updates_live() -> None:
     analyzer = AudioAnalyzer(_row(2), color_mode="party_auto")
     analyzer.update_settings(full_white=True)
     assert max(analyzer._party._hit_white) == 1.0
+
+
+def _hop_colors(engine: PartyEngine, beat_index: int, now_us: int) -> list[RGB]:
+    """Render the color hop look at a beat, ``now_us`` after the beat."""
+    engine._beat_index = beat_index
+    engine._beat_us = 0
+    engine._interval_us = 500_000
+    return engine._color_hop_look(now_us, _HOP_PALETTE)
+
+
+_HOP_PALETTE = [(0.85, 0.0, 0.0), (0.0, 0.85, 0.0), (0.0, 0.0, 0.85), (0.85, 0.85, 0.0)]
+
+
+def test_color_hop_gives_neighbouring_lights_their_own_color() -> None:
+    """Each light in the row shows the next color of the sequence."""
+    colors = _hop_colors(PartyEngine(_row(3)), 0, 400_000)
+    hues = [max(range(3), key=lambda channel: color[channel]) for color in colors]
+    assert len(set(hues)) == 3
+
+
+def test_color_hop_holds_the_color_then_fades_every_eight_beats() -> None:
+    """The colors hold through the early beats of a step and land on the next step at beat 8."""
+    engine = PartyEngine(_row(3))
+    first = _hop_colors(engine, 0, 400_000)
+    assert _hop_colors(engine, 1, 400_000) == pytest.approx(first, abs=1e-6)
+    moving = _hop_colors(engine, 5, 400_000)
+    assert moving != pytest.approx(first, abs=1e-3)
+    landed = _hop_colors(engine, 8, 400_000)
+    assert landed[0] == pytest.approx(first[1], abs=1e-6)
+
+
+def test_color_hop_pulses_on_the_beat() -> None:
+    """The lights are brightest right on the beat."""
+    engine = PartyEngine(_row(3))
+    on_beat = _hop_colors(engine, 0, 0)
+    after = _hop_colors(engine, 0, 400_000)
+    assert _level(on_beat[0]) > _level(after[0])
+
+
+def test_color_hop_joins_the_rotation_only_when_enabled() -> None:
+    """Party Auto picks the color hop look in grooves and peaks only with the option on."""
+    for section in (_Section.GROOVE, _Section.PEAK):
+        engine = _engine_at(section)
+        looks = set()
+        for bar in range(0, 8 * 10, 8):
+            engine._bar = bar
+            looks.add(engine._steady_look())
+        assert "color_hop" not in looks
+        engine.set_color_hop(True)
+        looks = set()
+        for bar in range(0, 8 * 10, 8):
+            engine._bar = bar
+            looks.add(engine._steady_look())
+        assert "color_hop" in looks
+
+
+@pytest.mark.parametrize("interval", [250_000, 300_000, 400_000, 500_000])
+def test_color_hop_stays_within_the_flash_limit(interval: int) -> None:
+    """At any tempo the color hop look keeps every light at three flashes per second or fewer."""
+    engine = _engine_at(_Section.PEAK, count=3)
+    engine.set_color_hop(True)
+    engine._look = "color_hop"
+    engine._steady_look = MagicMock(return_value="color_hop")  # type: ignore[method-assign]
+    levels: list[list[float]] = [[], [], []]
+    for tick in range(300):
+        now = tick * _TICK_US
+        index = now // interval
+        beat = BeatEvent(index * interval, index % 4 == 0, interval)
+        for light, color in enumerate(engine.render("party_auto", now, _PALETTE, [], beat, None)):
+            levels[light].append(_level(color))
+    for series in levels:
+        for start in range(len(series) - 30):
+            assert _flash_count(series[start : start + 30]) <= 3
+
+
+def test_color_hop_updates_live() -> None:
+    """Changing the setting reaches the engine without a restart."""
+    analyzer = AudioAnalyzer(_row(2), color_mode="party_auto")
+    analyzer.update_settings(color_hop=True)
+    assert analyzer._party._color_hop
+
+
+def _palette_seen(analyzer: AudioAnalyzer) -> list[RGB]:
+    """Return the palette the analyzer hands the party engine on its next render."""
+    spy = MagicMock(wraps=analyzer._party.render)
+    analyzer._party.render = spy  # type: ignore[method-assign]
+    analyzer.render(1_000_000)
+    palette: list[RGB] = spy.call_args.args[2]
+    return palette
+
+
+def test_vivid_colors_replace_the_album_colors_in_party_auto() -> None:
+    """With the option on Party Auto gets twelve fully saturated colors."""
+    analyzer = AudioAnalyzer(_row(2), color_mode="party_auto", seed=1)
+    album = _palette_seen(analyzer)
+    analyzer.update_settings(vivid_colors=True)
+    vivid = _palette_seen(analyzer)
+    assert vivid != album
+    assert len(vivid) == 12
+
+
+def test_vivid_colors_change_with_the_track() -> None:
+    """A new track draws a new order and hue rotation."""
+    analyzer = AudioAnalyzer(_row(2), color_mode="party_auto", vivid_colors=True, seed=1)
+    first = _palette_seen(analyzer)
+    analyzer.clear_beat_schedule()
+    assert _palette_seen(analyzer) != first
+
+
+def test_vivid_colors_leave_other_party_modes_alone() -> None:
+    """Only Party Auto takes the vivid colors."""
+    plain = AudioAnalyzer(_row(2), color_mode="chase", seed=1)
+    vivid = AudioAnalyzer(_row(2), color_mode="chase", vivid_colors=True, seed=1)
+    assert _palette_seen(plain) == _palette_seen(vivid)

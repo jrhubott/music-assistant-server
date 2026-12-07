@@ -37,6 +37,8 @@ PARTY_MODES: Final[tuple[str, ...]] = (
 PARTY_LIGHT_RANGES: Final[tuple[str, ...]] = ("moody", "balanced", "bright")
 DEFAULT_PARTY_LIGHT_RANGE: Final[str] = "balanced"
 DEFAULT_PARTY_FULL_WHITE: Final[bool] = False
+DEFAULT_PARTY_VIVID_COLORS: Final[bool] = False
+DEFAULT_PARTY_COLOR_HOP: Final[bool] = False
 
 _WHITE: Final[RGB] = (0.85, 0.85, 0.85)
 _FULL_WHITE: Final[RGB] = (1.0, 1.0, 1.0)
@@ -105,6 +107,12 @@ _DROP_CONFIRM_MIN_FRAMES: Final[int] = 5
 _FLASH_DELTA: Final[float] = 0.1
 _FLASHES_PER_SECOND: Final[int] = 3
 _FLASH_WINDOW_US: Final[int] = 1_000_000
+
+# Color hop: beats per color change, and the part of that span spent fading to the next color.
+_HOP_BEATS: Final[int] = 8
+_HOP_FADE: Final[float] = 0.7
+_HOP_PULSE: Final[float] = 0.3
+_HOP_PULSE_DECAY_US: Final[float] = 120_000.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -202,6 +210,7 @@ class PartyEngine:
         rng: random.Random | None = None,
         light_range: str = "balanced",
         full_white: bool = False,
+        color_hop: bool = False,
     ) -> None:
         """
         Initialize the engine.
@@ -210,6 +219,7 @@ class PartyEngine:
         :param rng: Random source for Confetti; a new one when omitted.
         :param light_range: How bright Party Auto runs: moody, balanced or bright.
         :param full_white: Run Party Auto's white flashes and blinders at full power.
+        :param color_hop: Let Party Auto use the color hop look in grooves and peaks.
         """
         self._count = len(channels)
         self._ranks, self._radial = _layout(channels)
@@ -217,6 +227,7 @@ class PartyEngine:
         self._profile = _LIGHT_PROFILES["balanced"]
         self.set_light_range(light_range)
         self._hit_white = _FULL_WHITE if full_white else _WHITE
+        self._color_hop = color_hop
         self._effects: dict[str, Effect] = {
             "breakdown": self._breakdown,
             "party_auto": self._party_auto,
@@ -227,6 +238,7 @@ class PartyEngine:
             "rhythm_section": self._rhythm_section,
             "confetti": self._confetti,
             "warm_up": self._warm_up,
+            "color_hop": self._color_hop_look,
         }
         self._future: deque[tuple[int, float]] = deque(maxlen=_FUTURE_FRAMES)
         self.reset()
@@ -290,6 +302,14 @@ class PartyEngine:
         :param enabled: True for full power, False to stay at the color limit.
         """
         self._hit_white = _FULL_WHITE if enabled else _WHITE
+
+    def set_color_hop(self, enabled: bool) -> None:
+        """
+        Set whether Party Auto uses the color hop look in grooves and peaks.
+
+        :param enabled: True to add the look to Party Auto's rotation.
+        """
+        self._color_hop = enabled
 
     def mark_track_start(self, timestamp_us: int) -> None:
         """
@@ -422,6 +442,24 @@ class PartyEngine:
             color = _lerp(_pick(palette, low), _pick(palette, low + 1), position - low)
             result.append(_scale(_lerp(color, _WHITE, 0.25), breath))
         return result
+
+    def _color_hop_look(self, now_us: int, palette: list[RGB]) -> list[RGB]:
+        """Give each light its own color, fading to the next one every few beats, with a pulse."""
+        beat = max(self._beat_index, 0)
+        step = beat // _HOP_BEATS
+        progress = (beat % _HOP_BEATS + self._beat_phase(now_us)) / _HOP_BEATS
+        hold_until = 1.0 - _HOP_FADE
+        blend = 0.0
+        if progress > hold_until:
+            linear = min(1.0, (progress - hold_until) / _HOP_FADE)
+            blend = linear * linear * (3.0 - 2.0 * linear)
+        level = 1.0 - _HOP_PULSE + _HOP_PULSE * self._hit(now_us, _HOP_PULSE_DECAY_US)
+        return [
+            _scale(
+                _fade(_pick(palette, step + rank), _pick(palette, step + rank + 1), blend), level
+            )
+            for rank in self._ranks
+        ]
 
     def _breakdown(self, now_us: int, palette: list[RGB]) -> list[RGB]:
         """Keep the room dark with one slow accent of color moving through it."""
@@ -674,11 +712,14 @@ class PartyEngine:
     def _steady_look(self) -> str:
         """Return the look for a calm, groove or peak section, rotating every few bars."""
         rotation = max(self._bar, 0) // _LOOK_BARS
+        hop: tuple[str, ...] = ("color_hop",) if self._color_hop else ()
         if self._section is _Section.PEAK:
-            return ("shockwave", "confetti")[rotation % 2]
+            peak_looks = ("shockwave", "confetti", *hop)
+            return peak_looks[rotation % len(peak_looks)]
         if self._section is _Section.GROOVE:
             # odd phrases are the dark ones, see _apply_steady_levels
-            return ("color_slam", "chase", "two_tone", "rhythm_section")[rotation % 4]
+            groove_looks = ("color_slam", "chase", "two_tone", "rhythm_section", *hop)
+            return groove_looks[rotation % len(groove_looks)]
         if self._section is _Section.BREAKDOWN:
             return "breakdown"
         return "warm_up"
@@ -809,6 +850,15 @@ def _pick(palette: list[RGB], index: int) -> RGB:
 def _scale(color: RGB, level: float) -> RGB:
     """Scale a color's brightness."""
     return (color[0] * level, color[1] * level, color[2] * level)
+
+
+def _fade(first: RGB, second: RGB, amount: float) -> RGB:
+    """Blend two colors, holding the brightness steady so the midpoint does not dim."""
+    blended = _lerp(first, second, amount)
+    top = max(blended)
+    if top <= 0.0:
+        return blended
+    return _scale(blended, (max(first) + (max(second) - max(first)) * amount) / top)
 
 
 def _lerp(first: RGB, second: RGB, amount: float) -> RGB:

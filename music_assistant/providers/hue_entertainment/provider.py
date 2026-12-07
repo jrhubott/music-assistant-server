@@ -19,8 +19,10 @@ from zeroconf import ServiceStateChange
 
 from music_assistant.models.plugin import PluginProvider
 from music_assistant.providers.sendspin_lights.party_modes import (
+    DEFAULT_PARTY_COLOR_HOP,
     DEFAULT_PARTY_FULL_WHITE,
     DEFAULT_PARTY_LIGHT_RANGE,
+    DEFAULT_PARTY_VIVID_COLORS,
     PARTY_LIGHT_RANGES,
 )
 
@@ -34,8 +36,10 @@ from .constants import (
     CONF_BRIGHTNESS,
     CONF_COLOR_MODE,
     CONF_HUE_LATENCY_MS,
+    CONF_PARTY_COLOR_HOP,
     CONF_PARTY_FULL_WHITE,
     CONF_PARTY_LIGHT_RANGE,
+    CONF_PARTY_VIVID_COLORS,
     CONF_USERNAME,
     CONF_ZIGBEE_LIGHTS,
     CONF_ZIGBEE_NAME,
@@ -47,8 +51,10 @@ from .settings import (
     get_brightness,
     get_color_mode,
     get_hue_latency_ms,
+    get_party_color_hop,
     get_party_full_white,
     get_party_light_range,
+    get_party_vivid_colors,
 )
 from .targets import HueAreaTarget, ZigbeeTarget
 
@@ -119,6 +125,22 @@ class HueEntertainmentProvider(PluginProvider):
                 key=CONF_PARTY_FULL_WHITE,
                 type=ConfigEntryType.BOOLEAN,
                 default_value=DEFAULT_PARTY_FULL_WHITE,
+                depends_on=CONF_COLOR_MODE,
+                depends_on_value="party_auto",
+                category="settings",
+            ),
+            ConfigEntry(
+                key=CONF_PARTY_VIVID_COLORS,
+                type=ConfigEntryType.BOOLEAN,
+                default_value=DEFAULT_PARTY_VIVID_COLORS,
+                depends_on=CONF_COLOR_MODE,
+                depends_on_value="party_auto",
+                category="settings",
+            ),
+            ConfigEntry(
+                key=CONF_PARTY_COLOR_HOP,
+                type=ConfigEntryType.BOOLEAN,
+                default_value=DEFAULT_PARTY_COLOR_HOP,
                 depends_on=CONF_COLOR_MODE,
                 depends_on_value="party_auto",
                 category="settings",
@@ -272,8 +294,10 @@ class HueEntertainmentProvider(PluginProvider):
                 CONF_BRIGHTNESS,
                 CONF_COLOR_MODE,
                 CONF_HUE_LATENCY_MS,
+                CONF_PARTY_COLOR_HOP,
                 CONF_PARTY_FULL_WHITE,
                 CONF_PARTY_LIGHT_RANGE,
+                CONF_PARTY_VIVID_COLORS,
             )
         }
         if changed_keys and changed_keys <= settings_keys and self._bridge_manager:
@@ -283,6 +307,8 @@ class HueEntertainmentProvider(PluginProvider):
                 hue_latency_ms=get_hue_latency_ms(config),
                 light_range=get_party_light_range(config),
                 full_white=get_party_full_white(config),
+                vivid_colors=get_party_vivid_colors(config),
+                color_hop=get_party_color_hop(config),
             )
             self.config = config
             return
