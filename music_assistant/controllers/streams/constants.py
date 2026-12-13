@@ -9,11 +9,18 @@ from music_assistant_models.enums import ContentType, MediaType, VolumeNormaliza
 
 from music_assistant.constants import (
     CONF_CROSSFADE_DURATION,
+    CONF_CROSSFADE_STYLE,
     CONF_ENTRY_CROSSFADE_DURATION,
+    CONF_ENTRY_CROSSFADE_STYLE,
+    CONF_ENTRY_SEGUE_POINT,
     CONF_PLAYER_QUEUES,
+    CONF_SEGUE_POINT,
+    CROSSFADE_STYLE_RADIO_SEGUE,
     DB_TABLE_AUDIO_ANALYSIS,
     DB_TABLE_AUDIO_ANALYSIS_FAILURES,
     DB_TABLE_SETTINGS,
+    SEGUE_POINT_NORMAL,
+    SEGUE_POINT_THRESHOLDS_DB,
 )
 from music_assistant.helpers.util import get_total_system_memory, meets_memory_target
 
@@ -309,6 +316,25 @@ def get_standard_crossfade_duration(mass: MusicAssistant) -> int:
             CONF_CROSSFADE_DURATION,
             CONF_ENTRY_CROSSFADE_DURATION.default_value,
         ),
+    )
+
+
+def get_radio_segue_threshold(mass: MusicAssistant) -> float | None:
+    """
+    Return the segue threshold of the radio segue style in dB, or None for a plain overlap.
+
+    :param mass: The Music Assistant instance to read the settings from.
+    """
+    style = mass.config.get_raw_core_config_value(
+        CONF_PLAYER_QUEUES, CONF_CROSSFADE_STYLE, CONF_ENTRY_CROSSFADE_STYLE.default_value
+    )
+    if style != CROSSFADE_STYLE_RADIO_SEGUE:
+        return None
+    segue_point = mass.config.get_raw_core_config_value(
+        CONF_PLAYER_QUEUES, CONF_SEGUE_POINT, CONF_ENTRY_SEGUE_POINT.default_value
+    )
+    return SEGUE_POINT_THRESHOLDS_DB.get(
+        cast("str", segue_point), SEGUE_POINT_THRESHOLDS_DB[SEGUE_POINT_NORMAL]
     )
 
 
