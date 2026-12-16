@@ -40,6 +40,7 @@ from music_assistant_models.player_control import PlayerControl  # noqa: TC002
 from music_assistant.constants import (
     ATTR_ANNOUNCEMENT_IN_PROGRESS,
     CONF_ANNOUNCE_TTS_ENGINE,
+    CONF_EXPOSE_NEW_PLAYERS_TO_HA,
     CONF_VOLUME_STEP,
 )
 from music_assistant.helpers.plugin_engines import (
@@ -169,6 +170,13 @@ class PlayerController(
                 type=ConfigEntryType.INTEGER,
                 default_value=0,
                 range=(0, 10),
+                required=False,
+                category="generic",
+            ),
+            ConfigEntry(
+                key=CONF_EXPOSE_NEW_PLAYERS_TO_HA,
+                type=ConfigEntryType.BOOLEAN,
+                default_value=True,
                 required=False,
                 category="generic",
             ),
