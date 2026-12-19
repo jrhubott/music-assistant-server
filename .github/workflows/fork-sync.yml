@@ -40,16 +40,16 @@ jobs:
       stable: ${{ steps.pin.outputs.stable }}
     steps:
       - id: pin
-        # the base images upstream builds its nightly and its stable release on
+        # the base image pinned in upstream's Dockerfile on dev and on stable (since upstream #8910)
         run: |
           pin() {
-            v=$(curl -fsSL "https://raw.githubusercontent.com/music-assistant/server/$1/.github/workflows/release.yml" \
-              | sed -n "s/^ *$2: *\"\([^\"]*\)\".*/\1/p")
+            v=$(curl -fsSL "https://raw.githubusercontent.com/music-assistant/server/$1/Dockerfile" \
+              | sed -n "s/^ARG BASE_IMAGE_VERSION=\([^ ]*\).*/\1/p" | head -n1)
             test -n "$v"
-            echo "$3=$v" >> "$GITHUB_OUTPUT"
+            echo "$2=$v" >> "$GITHUB_OUTPUT"
           }
-          pin dev BASE_IMAGE_VERSION_NIGHTLY edge
-          pin stable BASE_IMAGE_VERSION_STABLE stable
+          pin dev edge
+          pin stable stable
 
   sync:
     needs: base-image
