@@ -660,7 +660,7 @@ class PartyPlugin(PluginProvider):
         )
         self._unregister_handles.append(
             self.mass.register_api_command(
-                "party/react", self.react, required_scope=Scope.QUEUES_CONTROL
+                "party/react", self.react, required_scope=Scope.QUEUES_READ
             )
         )
         self._unregister_handles.append(
@@ -685,6 +685,7 @@ class PartyPlugin(PluginProvider):
                 "party/can_listen_in", self.can_listen_in, required_scope=Scope.PLAYERS_READ
             )
         )
+        # A host is a guest who entered the PIN, the handlers of the host actions check that.
         for command, handler in (
             ("party/host_status", self.host_status),
             ("party/host_unlock", self.host_unlock),
@@ -695,9 +696,7 @@ class PartyPlugin(PluginProvider):
             ("party/host_unblock_all", self.host_unblock_all),
         ):
             self._unregister_handles.append(
-                self.mass.register_api_command(
-                    command, handler, required_scope=Scope.QUEUES_CONTROL
-                )
+                self.mass.register_api_command(command, handler, required_scope=Scope.QUEUES_READ)
             )
         if self._lyrics_required():
             self._unregister_handles.append(
