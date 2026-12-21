@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import re
 import secrets
 import time
 import unicodedata
@@ -19,7 +20,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, cast
 
 from mashumaro import DataClassDictMixin
-from music_assistant_models.auth import Scope
+from music_assistant_models.auth import Scope, UserRole
 from music_assistant_models.config_entries import (
     ConfigEntry,
     ConfigValueOption,
@@ -43,6 +44,7 @@ from music_assistant_models.errors import (
 from music_assistant_models.media_items import Track
 
 from music_assistant.constants import CONF_ENABLED
+from music_assistant.controllers.dashboard.controller import DASHBOARD_VIEWER_USERNAME
 from music_assistant.controllers.player_queues.helpers import build_queue_item
 from music_assistant.controllers.webserver.helpers.auth_middleware import (
     get_current_token,
@@ -99,6 +101,8 @@ CONF_ANTI_BURN_IN = "anti_burn_in"
 # Custom party settings
 CONF_PARTY_NAME = "party_name"
 CONF_PARTY_QR_TEXT = "qr_text"
+CONF_PARTY_WIFI_NAME = "wifi_name"
+CONF_PARTY_WIFI_PASSWORD = "wifi_password"  # noqa: S105
 CONF_PARTY_DURATION = "party_duration"
 CONF_HIDE_BACK_BUTTON = "hide_back_button"
 CONF_SHOW_PROGRESS_BAR = "show_progress_bar"
@@ -195,6 +199,15 @@ class LeaderboardEntry(DataClassDictMixin):
     requests: int
     boosts: int
     score: int
+
+
+@dataclass
+class PartyWifi(DataClassDictMixin):
+    """The guest Wi-Fi network to show on the party screen."""
+
+    name: str
+    # Text of the QR code that joins a phone to the network; holds the password
+    qr_data: str
 
 
 @dataclass
@@ -333,6 +346,20 @@ class PartyPlugin(PluginProvider):
                 key=CONF_PARTY_QR_TEXT,
                 type=ConfigEntryType.STRING,
                 default_value="",
+                required=False,
+                depends_on=CONF_ENABLE_GUEST_ACCESS,
+            ),
+            ConfigEntry(
+                key=CONF_PARTY_WIFI_NAME,
+                type=ConfigEntryType.STRING,
+                default_value="",
+                required=False,
+                depends_on=CONF_ENABLE_GUEST_ACCESS,
+            ),
+            ConfigEntry(
+                key=CONF_PARTY_WIFI_PASSWORD,
+                type=ConfigEntryType.SECURE_STRING,
+                default_value=None,
                 required=False,
                 depends_on=CONF_ENABLE_GUEST_ACCESS,
             ),
@@ -653,6 +680,11 @@ class PartyPlugin(PluginProvider):
         )
         self._unregister_handles.append(
             self.mass.register_api_command(
+                "party/wifi", self.get_party_wifi, required_scope=Scope.PROVIDERS_READ
+            )
+        )
+        self._unregister_handles.append(
+            self.mass.register_api_command(
                 "party/player", self.get_party_player, required_scope=Scope.PLAYERS_READ
             )
         )
@@ -814,6 +846,28 @@ class PartyPlugin(PluginProvider):
             expires_in_hours=cast("int", self.config.get_value(CONF_PARTY_DURATION)),
         )
         return guest_access.build_join_url(self.mass, code)
+
+    async def get_party_wifi(self) -> PartyWifi | None:
+        """
+        Get the guest Wi-Fi network to show as a QR code on the party screen.
+
+        The code holds the Wi-Fi password, so it is only handed to the party screen and
+        to signed-in users, not to guests: a join link can reach people who never
+        see the screen.
+
+        :returns: The network, or None when none is set or guest access is disabled.
+        :raises InsufficientPermissions: When a party guest asks for it.
+        """
+        user = get_current_user()
+        if user is None or (
+            user.role == UserRole.GUEST and user.username != DASHBOARD_VIEWER_USERNAME
+        ):
+            raise InsufficientPermissions("Guests cannot read the Wi-Fi details")
+        name = str(self.config.get_value(CONF_PARTY_WIFI_NAME) or "").strip()
+        if not name or not self.config.get_value(CONF_ENABLE_GUEST_ACCESS):
+            return None
+        password = str(self.config.get_value(CONF_PARTY_WIFI_PASSWORD) or "")
+        return PartyWifi(name=name, qr_data=self._wifi_qr_data(name, password))
 
     async def get_party_player(self) -> str | None:
         """
@@ -2315,6 +2369,23 @@ class PartyPlugin(PluginProvider):
         """
         voters = queue_item.extra_attributes.get(ATTR_PARTY_SKIP_VOTERS)
         return str(voters).split(",") if voters else []
+
+    @staticmethod
+    def _wifi_qr_data(name: str, password: str) -> str:
+        """
+        Return the QR code text phones recognise as a Wi-Fi network.
+
+        :param name: The network name (SSID).
+        :param password: The network password, empty for an open network.
+        """
+
+        def escape(value: str) -> str:
+            return re.sub(r'([\\;,:"])', r"\\\1", value)
+
+        if not password:
+            return f"WIFI:T:nopass;S:{escape(name)};;"
+        # "WPA" covers WPA, WPA2 and WPA3 personal networks
+        return f"WIFI:T:WPA;S:{escape(name)};P:{escape(password)};;"
 
     def _guest_names_enabled(self) -> bool:
         """Return whether guests can show their nickname on the party screen."""
