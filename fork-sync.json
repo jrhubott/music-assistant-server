@@ -16,7 +16,8 @@
         "feature/hue-party-modes",
         "feature/playlist-add-retries",
         "feature/ha-expose-default",
-        "feature/radio-segue"
+        "feature/radio-segue",
+        "feature/party-guest-wifi"
       ],
       "rebase_features": [],
       "test_command": "uv pip install --system --quiet --index-strategy unsafe-best-match . .[test] -r requirements_all.txt && LD_PRELOAD=libstdc++.so.6 pytest -p numpy -q -n logical --dist loadfile --max-worker-restart=0 tests/controllers/players tests/controllers/streams/test_live_source_codec.py tests/controllers/music/test_playlist_edits.py tests/controllers/config/test_expose_new_players_to_ha.py tests/controllers/streams/smart_fades/test_radio_segue.py tests/providers/airplay tests/providers/hue_entertainment tests/providers/sendspin tests/providers/sync_group tests/providers/dlna tests/providers/sonos tests/providers/sonos_s1 tests/providers/party tests/models"
