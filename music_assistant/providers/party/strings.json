@@ -36,6 +36,14 @@
       "label": "QR Code Text",
       "description": "Custom text to display alongside the QR code. Leave blank to not show a text at all."
     },
+    "wifi_name": {
+      "label": "Guest Wi-Fi Name",
+      "description": "Name (SSID) of your guest Wi-Fi network. When set, the party screen shows a second QR code that connects phones to it. Leave blank to not show one. Hidden networks are not supported."
+    },
+    "wifi_password": {
+      "label": "Guest Wi-Fi Password",
+      "description": "Leave blank for an open network. Anyone who can see the party screen can connect, so use a guest network and not your main one."
+    },
     "hide_back_button": {
       "label": "Hide Back Button in Fullscreen Mode",
       "description": "WARNING: Enabling this option will hide all regular navigation elements in fullscreen mode. You will need to use browser controls (e.g. Alt+Left or the browser back button) to navigate back to Music Assistant."
