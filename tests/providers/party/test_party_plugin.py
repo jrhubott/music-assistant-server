@@ -7,7 +7,7 @@ from typing import cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from music_assistant_models.auth import Scope
+from music_assistant_models.auth import Scope, UserRole
 from music_assistant_models.config_entries import ProviderConfig
 from music_assistant_models.enums import (
     ConfigEntryType,
@@ -22,6 +22,7 @@ from music_assistant_models.errors import (
 )
 
 from music_assistant.controllers.config import ConfigController
+from music_assistant.controllers.webserver.helpers.auth_middleware import ROLE_SCOPES
 from music_assistant.helpers.shared_playback import SharedPlaybackMode
 from music_assistant.providers.party import (
     CONF_ENABLE_ADD_QUEUE,
@@ -568,6 +569,21 @@ async def test_guest_queue_commands_use_the_queue_read_scope() -> None:
     }
     for command in ("party/add_to_queue", "party/boost_queue_item", "party/skip"):
         assert scopes[command] == Scope.QUEUES_READ
+
+
+async def test_guests_hold_the_scope_of_every_party_command() -> None:
+    """No party command needs a scope the guest role lacks, the handlers guard the host actions."""
+    plugin = _create_party_plugin()
+    plugin._unregister_handles = []
+
+    await plugin.loaded_in_mass()
+
+    refused = [
+        call.args[0]
+        for call in cast("MagicMock", plugin.mass.register_api_command).call_args_list
+        if call.kwargs["required_scope"] not in ROLE_SCOPES[UserRole.GUEST]
+    ]
+    assert refused == []
 
 
 @pytest.mark.parametrize("expiry", [8, 48])
