@@ -34,7 +34,10 @@ from music_assistant.models.recommendation_payload import RecommendationPayloadM
 
 from .api_client import AppleMusicAPIClient
 from .constants import (
+    ACCOUNT_NAME_CACHE_EXPIRATION,
     ARTWORK_TOKEN_MEDIA_TYPES,
+    CACHE_CATEGORY_ACCOUNT_NAME,
+    CACHE_KEY_ACCOUNT_NAME,
     CONF_MUSIC_APP_TOKEN,
     CONF_MUSIC_USER_MANUAL_TOKEN,
     CONF_MUSIC_USER_TOKEN,
@@ -42,6 +45,7 @@ from .constants import (
     LIBRARY_SYNC_INTERVAL_HOURS,
     MUSIC_APP_TOKEN,
     SUPPORTED_FEATURES,
+    UNKNOWN_PLAYLIST_OWNER,
 )
 from .helpers import browse_playlists
 from .helpers.utils import is_apple_id
@@ -71,6 +75,7 @@ class AppleMusicProvider(RecommendationPayloadMixin, MusicProvider):
     _music_user_token: str | None = None
     _music_app_token: str | None = None
     _storefront: str | None = None
+    _account_name: str | None = None
 
     def __init__(
         self,
@@ -92,6 +97,27 @@ class AppleMusicProvider(RecommendationPayloadMixin, MusicProvider):
     def storefront(self) -> str | None:
         """Return the storefront of this account."""
         return self._storefront
+
+    @property
+    def account_name(self) -> str:
+        """Return the name of the Apple Music user, or the closest thing known to it."""
+        return self._account_name or self.config.name or UNKNOWN_PLAYLIST_OWNER
+
+    async def remember_account_name(self, name: str) -> None:
+        """
+        Store the name of the Apple Music user, so it is still known after a restart.
+
+        :param name: The name Apple shows for this account.
+        """
+        self._account_name = name
+        await self.mass.cache.set(
+            CACHE_KEY_ACCOUNT_NAME,
+            name,
+            expiration=ACCOUNT_NAME_CACHE_EXPIRATION,
+            provider=self.instance_id,
+            category=CACHE_CATEGORY_ACCOUNT_NAME,
+            persistent=True,
+        )
 
     @property
     def music_user_token(self) -> str | None:
@@ -137,6 +163,11 @@ class AppleMusicProvider(RecommendationPayloadMixin, MusicProvider):
             cast("str | None", self.get_setup_value(CONF_MUSIC_APP_TOKEN)), MUSIC_APP_TOKEN
         )
         self._storefront = await self.api_client.get_user_storefront()
+        self._account_name = await self.mass.cache.get(
+            CACHE_KEY_ACCOUNT_NAME,
+            provider=self.instance_id,
+            category=CACHE_CATEGORY_ACCOUNT_NAME,
+        )
         await self.streaming_manager.initialize()
 
     # ------------------------------------------------------------------
