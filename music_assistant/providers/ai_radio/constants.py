@@ -10,6 +10,11 @@ from music_assistant_models.media_items import AudioFormat
 CONF_AI_ENGINE = "ai_engine"
 CONF_TTS_ENGINE = "tts_engine"
 CONF_TTS_LOUDNESS_BOOST = "tts_loudness_boost"
+CONF_VOICE_BLEND = "voice_blend"
+CONF_VOICE_BLEND_SECONDS = "voice_blend_seconds"
+CONF_VOICE_BLEND_MUSIC_DIP = "voice_blend_music_dip"
+CONF_VOICE_BLEND_UNKNOWN_INTRO = "voice_blend_unknown_intro"
+CONF_VOICE_BLEND_WHOLE_BREAK = "voice_blend_whole_break"
 CONF_TIMEZONE = "timezone"
 CONF_WEATHER_CITY = "weather_city"
 CONF_WEATHER_COUNTRY = "weather_country"
@@ -105,7 +110,16 @@ TTS_SERVER_ERROR_MARKERS = ("Server returned 5XX", "HTTP error 5")
 RENDER_FAILURES_BEFORE_COOLDOWN = 3
 RENDER_COOLDOWN_SECONDS = 15 * 60
 
-DEFAULT_TTS_LOUDNESS_BOOST = 3
+# dB relative to the level the music is normalized to
+DEFAULT_TTS_LOUDNESS_BOOST = 0
+TTS_LOUDNESS_BOOST_RANGE = (-12, 6)
+
+# 0 follows the crossfade duration, which is also the longest blend
+DEFAULT_VOICE_BLEND_SECONDS = 0
+MAX_VOICE_BLEND_SECONDS = 15
+DEFAULT_VOICE_BLEND_MUSIC_DIP = 10
+# a song without a known vocal start gets only this much voice over its intro
+DEFAULT_VOICE_BLEND_UNKNOWN_INTRO = 3
 
 # speech carries ~16 dB between its average level and its peaks, so a plain gain that
 # reaches the target clips instead. speechnorm evens the clip out so the level is carried
