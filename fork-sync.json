@@ -19,12 +19,11 @@
         "feature/radio-segue",
         "feature/ai-radio-voice-blend",
         "feature/party-guest-wifi",
-        "feature/elevenlabs-tts",
         "feature/ai-radio-dj-tools",
         "feature/provider-account-names"
       ],
       "rebase_features": [],
-      "test_command": "uv pip install --system --quiet --index-strategy unsafe-best-match . .[test] -r requirements_all.txt && LD_PRELOAD=libstdc++.so.6 pytest -p numpy -q -n logical --dist loadfile --max-worker-restart=0 tests/controllers/players tests/controllers/streams/test_live_source_codec.py tests/controllers/music/test_playlist_edits.py tests/controllers/music/test_playlist_sync.py tests/controllers/config/test_expose_new_players_to_ha.py tests/controllers/streams/smart_fades/test_radio_segue.py tests/controllers/streams/smart_fades/test_voice_lead_in_render.py tests/controllers/streams/test_voice_lead_in.py tests/providers/ai_radio tests/providers/elevenlabs_tts tests/providers/airplay tests/providers/apple_music tests/providers/hue_entertainment tests/providers/sendspin tests/providers/sync_group tests/providers/dlna tests/providers/sonos tests/providers/sonos_s1 tests/providers/party tests/models"
+      "test_command": "uv pip install --system --quiet --index-strategy unsafe-best-match . .[test] -r requirements_all.txt && LD_PRELOAD=libstdc++.so.6 pytest -p numpy -q -n logical --dist loadfile --max-worker-restart=0 tests/controllers/players tests/controllers/streams/test_live_source_codec.py tests/controllers/music/test_playlist_edits.py tests/controllers/music/test_playlist_sync.py tests/controllers/config/test_expose_new_players_to_ha.py tests/controllers/streams/smart_fades/test_radio_segue.py tests/controllers/streams/smart_fades/test_voice_lead_in_render.py tests/controllers/streams/test_voice_lead_in.py tests/providers/ai_radio tests/providers/airplay tests/providers/apple_music tests/providers/hue_entertainment tests/providers/sendspin tests/providers/sync_group tests/providers/dlna tests/providers/sonos tests/providers/sonos_s1 tests/providers/party tests/models"
     },
     {
       "edge_branch": "stable",
