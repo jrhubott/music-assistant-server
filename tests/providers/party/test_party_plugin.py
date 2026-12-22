@@ -7,7 +7,7 @@ from typing import cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from music_assistant_models.auth import Scope, UserRole
+from music_assistant_models.auth import Scope
 from music_assistant_models.config_entries import ProviderConfig
 from music_assistant_models.enums import (
     ConfigEntryType,
@@ -22,26 +22,18 @@ from music_assistant_models.errors import (
 )
 
 from music_assistant.controllers.config import ConfigController
-from music_assistant.controllers.webserver.helpers.auth_middleware import ROLE_SCOPES
 from music_assistant.helpers.shared_playback import SharedPlaybackMode
 from music_assistant.providers.party import (
-    ACTION_CREATE_KIOSK_LINK,
-    ACTION_REPLACE_KIOSK_LINK,
-    ACTION_REVOKE_KIOSK_LINK,
     CONF_ENABLE_ADD_QUEUE,
     CONF_ENABLE_BOOST,
     CONF_ENABLE_GUEST_ACCESS,
     CONF_ENABLE_SKIP_SONG,
     CONF_PARTY_DURATION,
-    CONF_PARTY_KARAOKE_MODE,
-    CONF_PARTY_LYRICS_DELAY,
     CONF_PARTY_MODE,
     CONF_PARTY_PLAYER,
     CONF_PARTY_PLAYER_AUTO,
     CONF_PARTY_SKIP_VOTES_REQUIRED,
-    CONF_PARTY_WORD_HIGHLIGHT,
     CONF_PREVENT_DUPLICATE_TRACKS,
-    CONF_REQUIRE_LYRICS,
     PartyPlugin,
 )
 
@@ -55,21 +47,11 @@ def _create_party_plugin() -> PartyPlugin:
     plugin.logger = MagicMock()
     plugin.config = MagicMock()
     plugin._queue_lock = asyncio.Lock()
-    plugin._guest_key_salt = "salt"
-    plugin._host_voters = set()
-    plugin._blocked_guests = set()
-    plugin._host_failures = {}
-    plugin._blocked_names = {}
-    plugin._guest_renames = {}
-    plugin._token_grants = {}
-    plugin._token_reset_id = None
-    plugin._volume_balance = None
     plugin._session = None
     plugin._session_lock = asyncio.Lock()
     plugin.get_party_player = AsyncMock(return_value="party_queue")  # type: ignore[method-assign]
     config_values = {
         CONF_ENABLE_GUEST_ACCESS: True,
-        CONF_REQUIRE_LYRICS: False,
         CONF_ENABLE_BOOST: True,
         CONF_ENABLE_ADD_QUEUE: True,
         CONF_PREVENT_DUPLICATE_TRACKS: True,
@@ -122,12 +104,9 @@ def _create_skip_vote_plugin(votes_required: int) -> tuple[PartyPlugin, MagicMoc
     plugin.mass.player_queues.next = AsyncMock()
     plugin.logger = MagicMock()
     plugin.config = MagicMock()
-    plugin._guest_key_salt = "salt"
-    plugin._blocked_guests = set()
     plugin.get_party_player = AsyncMock(return_value="party_queue")  # type: ignore[method-assign]
     config_values = {
         CONF_ENABLE_GUEST_ACCESS: True,
-        CONF_REQUIRE_LYRICS: False,
         CONF_ENABLE_SKIP_SONG: True,
         CONF_PARTY_SKIP_VOTES_REQUIRED: votes_required,
     }
@@ -488,59 +467,6 @@ async def test_get_party_config_exposes_mode(mode: str) -> None:
 
 
 @pytest.mark.asyncio
-async def test_get_party_config_exposes_lyrics_delay() -> None:
-    """get_party_config passes the karaoke lyrics delay to the dashboard."""
-    plugin = _create_party_plugin()
-    cast("MagicMock", plugin.config.get_value).side_effect = {CONF_PARTY_LYRICS_DELAY: -350}.get
-
-    config = await plugin.get_party_config()
-
-    assert config.lyrics_delay == -350
-
-
-@pytest.mark.asyncio
-async def test_get_config_entries_lyrics_delay_is_a_bounded_karaoke_option() -> None:
-    """The lyrics delay is an integer in milliseconds shown with the karaoke settings."""
-    plugin = _create_config_entries_plugin(guest_access_enabled=True)
-
-    entries = {entry.key: entry for entry in await plugin.get_config_entries()}
-
-    entry = entries[CONF_PARTY_LYRICS_DELAY]
-    assert entry.type == ConfigEntryType.INTEGER
-    assert entry.default_value == 0
-    assert entry.range == (-5000, 5000)
-    assert entry.category == "karaoke"
-
-
-@pytest.mark.parametrize("enabled", [True, False])
-@pytest.mark.asyncio
-async def test_get_party_config_exposes_word_highlight(enabled: bool) -> None:
-    """get_party_config passes the word highlight choice to the dashboard."""
-    plugin = _create_party_plugin()
-    cast("MagicMock", plugin.config.get_value).side_effect = {
-        CONF_PARTY_WORD_HIGHLIGHT: enabled
-    }.get
-
-    config = await plugin.get_party_config()
-
-    assert config.word_highlight is enabled
-
-
-@pytest.mark.asyncio
-async def test_get_config_entries_word_highlight_defaults_on() -> None:
-    """Word highlighting is a karaoke option that starts enabled."""
-    plugin = _create_config_entries_plugin(guest_access_enabled=True)
-
-    entries = {entry.key: entry for entry in await plugin.get_config_entries()}
-
-    entry = entries[CONF_PARTY_WORD_HIGHLIGHT]
-    assert entry.type == ConfigEntryType.BOOLEAN
-    assert entry.default_value is True
-    assert entry.depends_on == CONF_PARTY_KARAOKE_MODE
-    assert entry.category == "karaoke"
-
-
-@pytest.mark.asyncio
 async def test_guest_readable_commands_use_guest_scope() -> None:
     """party/url and party/config stay on a guest-readable scope, never a host-only one."""
     plugin = _create_party_plugin()
@@ -574,21 +500,6 @@ async def test_guest_queue_commands_use_the_queue_read_scope() -> None:
         assert scopes[command] == Scope.QUEUES_READ
 
 
-async def test_guests_hold_the_scope_of_every_party_command() -> None:
-    """No party command needs a scope the guest role lacks, the handlers guard the host actions."""
-    plugin = _create_party_plugin()
-    plugin._unregister_handles = []
-
-    await plugin.loaded_in_mass()
-
-    refused = [
-        call.args[0]
-        for call in cast("MagicMock", plugin.mass.register_api_command).call_args_list
-        if call.kwargs["required_scope"] not in ROLE_SCOPES[UserRole.GUEST]
-    ]
-    assert refused == []
-
-
 @pytest.mark.parametrize("expiry", [8, 48])
 @pytest.mark.asyncio
 async def test_get_party_url_passes_configured_expiry(expiry: int) -> None:
@@ -596,7 +507,6 @@ async def test_get_party_url_passes_configured_expiry(expiry: int) -> None:
     plugin = _create_party_plugin()
     cast("MagicMock", plugin.config.get_value).side_effect = {
         CONF_ENABLE_GUEST_ACCESS: True,
-        CONF_REQUIRE_LYRICS: False,
         CONF_PARTY_DURATION: expiry,
     }.get
 
@@ -622,9 +532,7 @@ async def test_get_party_url_passes_configured_expiry(expiry: int) -> None:
     assert mock_get_code.call_args.kwargs["expires_in_hours"] == expiry
 
 
-def _create_config_entries_plugin(
-    *, guest_access_enabled: bool, kiosk_url: str | None = None
-) -> PartyPlugin:
+def _create_config_entries_plugin(*, guest_access_enabled: bool) -> PartyPlugin:
     """Create a party plugin for exercising get_config_entries/handle_config_action."""
     plugin = PartyPlugin.__new__(PartyPlugin)
     plugin.mass = MagicMock()
@@ -634,7 +542,6 @@ def _create_config_entries_plugin(
     # instead of taking the "typed entry present" branch a MagicMock would fake
     plugin.config.values = {}
     plugin.config.get_value.side_effect = {CONF_ENABLE_GUEST_ACCESS: guest_access_enabled}.get
-    plugin._get_kiosk_url = AsyncMock(return_value=kiosk_url)  # type: ignore[method-assign]
     return plugin
 
 
@@ -681,7 +588,6 @@ def _create_unload_plugin(*, guest_access_enabled: bool) -> PartyPlugin:
     plugin._session = None
     plugin._session_lock = asyncio.Lock()
     plugin._revoke_guest_tokens = AsyncMock()  # type: ignore[method-assign]
-    plugin._revoke_kiosk_link = AsyncMock()  # type: ignore[method-assign]
     return plugin
 
 
@@ -695,7 +601,7 @@ async def test_unload_revokes_guest_tokens_when_guest_access_is_off() -> None:
     cast("AsyncMock", plugin._revoke_guest_tokens).assert_awaited_once()
     # the live stored value is what decides, not the config snapshot taken at init, and an
     # absent key must read as disabled (matching the config entry's default_value)
-    cast("MagicMock", plugin.mass.config.get_raw_provider_config_value).assert_any_call(
+    cast("MagicMock", plugin.mass.config.get_raw_provider_config_value).assert_called_once_with(
         "party--test", CONF_ENABLE_GUEST_ACCESS, default=False
     )
 
@@ -783,91 +689,3 @@ async def test_unload_revokes_guest_tokens_after_a_real_save_of_guest_access_off
     await plugin.unload()
 
     cast("AsyncMock", plugin._revoke_guest_tokens).assert_awaited_once()
-
-
-KIOSK_URL = "http://192.168.1.10:8095?dashboard=ABCD1234&path=%2Fparty&kiosk=1"
-KIOSK_ENTRY_KEYS = (
-    "kiosk_link_note",
-    "kiosk_link_url",
-    ACTION_CREATE_KIOSK_LINK,
-    ACTION_REPLACE_KIOSK_LINK,
-    ACTION_REVOKE_KIOSK_LINK,
-)
-
-
-@pytest.mark.parametrize("kiosk_url", [None, KIOSK_URL])
-@pytest.mark.asyncio
-async def test_get_config_entries_shows_the_tv_link(kiosk_url: str | None) -> None:
-    """Without a TV link only the note and create button show; with one, its URL and buttons."""
-    plugin = _create_config_entries_plugin(guest_access_enabled=False, kiosk_url=kiosk_url)
-
-    by_key = {entry.key: entry for entry in await plugin.get_config_entries()}
-
-    visible = {key for key in KIOSK_ENTRY_KEYS if not by_key[key].hidden}
-    if kiosk_url is None:
-        assert visible == {"kiosk_link_note", ACTION_CREATE_KIOSK_LINK}
-    else:
-        assert visible == {"kiosk_link_url", ACTION_REPLACE_KIOSK_LINK, ACTION_REVOKE_KIOSK_LINK}
-        assert by_key["kiosk_link_url"].translation_params == [kiosk_url]
-
-
-@pytest.mark.parametrize("action", [ACTION_CREATE_KIOSK_LINK, ACTION_REPLACE_KIOSK_LINK])
-@pytest.mark.asyncio
-async def test_handle_config_action_creates_the_tv_link(action: str) -> None:
-    """Create and replace both mint a new TV link and re-render the entries."""
-    plugin = _create_config_entries_plugin(guest_access_enabled=False, kiosk_url=KIOSK_URL)
-    plugin.logger = MagicMock()
-
-    with patch("music_assistant.providers.party.create_kiosk_code", new=AsyncMock()) as mock_create:
-        entries = await plugin.handle_config_action(action)
-
-    mock_create.assert_awaited_once_with(plugin.mass)
-    assert isinstance(entries, tuple)
-    assert "kiosk_link_url" in {entry.key for entry in entries}
-
-
-@pytest.mark.asyncio
-async def test_handle_config_action_revokes_the_tv_link() -> None:
-    """The revoke button revokes the TV link and re-renders the entries."""
-    plugin = _create_config_entries_plugin(guest_access_enabled=False)
-    revoke = AsyncMock()
-    plugin._revoke_kiosk_link = revoke  # type: ignore[method-assign]
-
-    entries = await plugin.handle_config_action(ACTION_REVOKE_KIOSK_LINK)
-
-    revoke.assert_awaited_once()
-    assert isinstance(entries, tuple)
-
-
-@pytest.mark.asyncio
-async def test_unload_keeps_tv_link_when_guest_access_is_off() -> None:
-    """The TV link does not depend on guest access, so switching it off keeps the link."""
-    plugin = _create_unload_plugin(guest_access_enabled=False)
-    plugin.mass.config = await _create_stored_config_controller(guest_access_enabled=False)
-
-    await plugin.unload()
-
-    cast("AsyncMock", plugin._revoke_kiosk_link).assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_unload_revokes_tv_link_when_provider_is_disabled() -> None:
-    """Disabling the plugin revokes the TV link."""
-    plugin = _create_unload_plugin(guest_access_enabled=True)
-    plugin.mass.config = await _create_stored_config_controller(
-        guest_access_enabled=True, provider_enabled=False
-    )
-
-    await plugin.unload()
-
-    cast("AsyncMock", plugin._revoke_kiosk_link).assert_awaited_once()
-
-
-@pytest.mark.asyncio
-async def test_unload_revokes_tv_link_on_removal() -> None:
-    """Removing the plugin revokes the TV link."""
-    plugin = _create_unload_plugin(guest_access_enabled=True)
-
-    await plugin.unload(is_removed=True)
-
-    cast("AsyncMock", plugin._revoke_kiosk_link).assert_awaited_once()

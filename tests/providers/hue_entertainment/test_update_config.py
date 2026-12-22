@@ -25,20 +25,6 @@ from music_assistant.providers.hue_entertainment.constants import (
     CONF_BRIGHTNESS,
     CONF_COLOR_MODE,
     CONF_HUE_LATENCY_MS,
-    CONF_PARTY_AWESOME,
-    CONF_PARTY_BLACKOUTS,
-    CONF_PARTY_COLOR_HOP,
-    CONF_PARTY_COLORS,
-    CONF_PARTY_EFFECTS,
-    CONF_PARTY_FULL_WHITE,
-    CONF_PARTY_HANDOFF,
-    CONF_PARTY_INTENSITY,
-    CONF_PARTY_LIGHT_RANGE,
-    CONF_PARTY_NO_FLASH_LIMIT,
-    CONF_PARTY_STROBES,
-    CONF_PARTY_STYLE,
-    CONF_PARTY_VIVID_COLORS,
-    CONF_PARTY_WHITE_AMOUNT,
 )
 from music_assistant.providers.hue_entertainment.provider import HueEntertainmentProvider
 
@@ -70,23 +56,6 @@ def _make_provider(config: ProviderConfig) -> tuple[HueEntertainmentProvider, Ma
     return provider, bridge_manager
 
 
-async def test_awesome_disables_the_settings_it_overrides() -> None:
-    """Every setting without effect in Awesome mode depends on it, directly or through the mode."""
-    provider = HueEntertainmentProvider.__new__(HueEntertainmentProvider)
-    entries = {entry.key: entry for entry in await provider.get_config_entries()}
-    for key in (CONF_BRIGHTNESS, CONF_COLOR_MODE):
-        assert entries[key].depends_on == CONF_PARTY_AWESOME
-        assert entries[key].depends_on_value_not is True
-    independent = {key for key, entry in entries.items() if entry.depends_on is None}
-    assert independent == {
-        CONF_PARTY_AWESOME,
-        CONF_PARTY_STYLE,
-        CONF_PARTY_VIVID_COLORS,
-        CONF_PARTY_NO_FLASH_LIMIT,
-        CONF_HUE_LATENCY_MS,
-    }
-
-
 async def test_settings_change_applies_in_place() -> None:
     """A brightness change updates the bridges without reloading the provider."""
     config = await _make_config()
@@ -110,24 +79,12 @@ async def test_settings_change_applies_in_place() -> None:
     [
         ({CONF_COLOR_MODE: "ambient"}, {"color_mode": "ambient"}),
         ({CONF_HUE_LATENCY_MS: 120}, {"hue_latency_ms": 120}),
-        ({CONF_PARTY_LIGHT_RANGE: "bright"}, {"light_range": "bright"}),
-        ({CONF_PARTY_FULL_WHITE: True}, {"full_white": True}),
-        ({CONF_PARTY_VIVID_COLORS: True}, {"vivid_colors": True}),
-        ({CONF_PARTY_COLOR_HOP: True}, {"color_hop": True}),
         (
             {CONF_BRIGHTNESS: 0, CONF_COLOR_MODE: "ambient", CONF_HUE_LATENCY_MS: 0},
             {"brightness": 0, "color_mode": "ambient", "hue_latency_ms": 0},
         ),
     ],
-    ids=[
-        "color_mode",
-        "latency",
-        "light_range",
-        "full_white",
-        "vivid_colors",
-        "color_hop",
-        "all_settings_at_zero",
-    ],
+    ids=["color_mode", "latency", "all_settings_at_zero"],
 )
 async def test_every_in_place_setting_skips_the_reload(
     update: dict[str, ConfigValueType], expected: dict[str, ConfigValueType]
@@ -143,50 +100,6 @@ async def test_every_in_place_setting_skips_the_reload(
     bridge_manager.update_settings.assert_called_once()
     kwargs = bridge_manager.update_settings.call_args.kwargs
     assert {key: kwargs[key] for key in expected} == expected
-    base_update.assert_not_awaited()
-
-
-@pytest.mark.parametrize(
-    ("update", "field", "expected"),
-    [
-        ({CONF_PARTY_AWESOME: True}, "awesome", True),
-        ({CONF_PARTY_STYLE: "rave"}, "style", "rave"),
-        ({CONF_PARTY_INTENSITY: "brutal"}, "intensity", "brutal"),
-        ({CONF_PARTY_WHITE_AMOUNT: "max"}, "white_amount", "max"),
-        ({CONF_PARTY_STROBES: "peaks"}, "strobes", "peaks"),
-        ({CONF_PARTY_BLACKOUTS: "long"}, "blackouts", "long"),
-        ({CONF_PARTY_COLORS: "one"}, "colors", "one"),
-        ({CONF_PARTY_HANDOFF: False}, "handoff", False),
-        ({CONF_PARTY_NO_FLASH_LIMIT: True}, "flash_limit", False),
-    ],
-)
-async def test_show_settings_apply_in_place(
-    update: dict[str, ConfigValueType], field: str, expected: ConfigValueType
-) -> None:
-    """The Party Auto show settings reach the running bridges without a reload."""
-    config = await _make_config()
-    provider, bridge_manager = _make_provider(config)
-    changed_keys = config.update(update)
-
-    with patch.object(Provider, "update_config", new_callable=AsyncMock) as base_update:
-        await provider.update_config(config, changed_keys)
-
-    show = bridge_manager.update_settings.call_args.kwargs["show"]
-    assert getattr(show, field) == expected
-    base_update.assert_not_awaited()
-
-
-async def test_effect_settings_apply_in_place() -> None:
-    """Every effect choice reaches the running bridges without a reload."""
-    config = await _make_config()
-    provider, bridge_manager = _make_provider(config)
-    changed_keys = config.update(dict.fromkeys(CONF_PARTY_EFFECTS.values(), "never"))
-
-    with patch.object(Provider, "update_config", new_callable=AsyncMock) as base_update:
-        await provider.update_config(config, changed_keys)
-
-    show = bridge_manager.update_settings.call_args.kwargs["show"]
-    assert show.effects == dict.fromkeys(CONF_PARTY_EFFECTS, "never")
     base_update.assert_not_awaited()
 
 

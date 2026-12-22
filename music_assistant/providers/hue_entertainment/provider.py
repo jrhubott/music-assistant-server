@@ -18,30 +18,6 @@ from music_assistant_models.enums import ConfigEntryType
 from zeroconf import ServiceStateChange
 
 from music_assistant.models.plugin import PluginProvider
-from music_assistant.providers.sendspin_lights.party_modes import (
-    DEFAULT_PARTY_COLOR_HOP,
-    DEFAULT_PARTY_FULL_WHITE,
-    DEFAULT_PARTY_LIGHT_RANGE,
-    DEFAULT_PARTY_VIVID_COLORS,
-    PARTY_LIGHT_RANGES,
-)
-from music_assistant.providers.sendspin_lights.party_show import (
-    DEFAULT_PARTY_BLACKOUTS,
-    DEFAULT_PARTY_COLORS,
-    DEFAULT_PARTY_EFFECT,
-    DEFAULT_PARTY_HANDOFF,
-    DEFAULT_PARTY_INTENSITY,
-    DEFAULT_PARTY_STROBES,
-    DEFAULT_PARTY_STYLE,
-    DEFAULT_PARTY_WHITE_AMOUNT,
-    PARTY_BLACKOUTS,
-    PARTY_COLORS,
-    PARTY_EFFECT_CHOICES,
-    PARTY_INTENSITIES,
-    PARTY_STROBES,
-    PARTY_STYLES,
-    PARTY_WHITE_AMOUNTS,
-)
 
 from .bridge import HueEntertainmentBridgeManager
 from .constants import (
@@ -53,20 +29,6 @@ from .constants import (
     CONF_BRIGHTNESS,
     CONF_COLOR_MODE,
     CONF_HUE_LATENCY_MS,
-    CONF_PARTY_AWESOME,
-    CONF_PARTY_BLACKOUTS,
-    CONF_PARTY_COLOR_HOP,
-    CONF_PARTY_COLORS,
-    CONF_PARTY_EFFECTS,
-    CONF_PARTY_FULL_WHITE,
-    CONF_PARTY_HANDOFF,
-    CONF_PARTY_INTENSITY,
-    CONF_PARTY_LIGHT_RANGE,
-    CONF_PARTY_NO_FLASH_LIMIT,
-    CONF_PARTY_STROBES,
-    CONF_PARTY_STYLE,
-    CONF_PARTY_VIVID_COLORS,
-    CONF_PARTY_WHITE_AMOUNT,
     CONF_USERNAME,
     CONF_ZIGBEE_LIGHTS,
     CONF_ZIGBEE_NAME,
@@ -74,16 +36,7 @@ from .constants import (
     DEFAULT_COLOR_MODE,
     DEFAULT_HUE_LATENCY_MS,
 )
-from .settings import (
-    get_brightness,
-    get_color_mode,
-    get_hue_latency_ms,
-    get_party_color_hop,
-    get_party_full_white,
-    get_party_light_range,
-    get_party_show,
-    get_party_vivid_colors,
-)
+from .settings import get_brightness, get_color_mode, get_hue_latency_ms
 from .targets import HueAreaTarget, ZigbeeTarget
 
 if TYPE_CHECKING:
@@ -121,163 +74,18 @@ class HueEntertainmentProvider(PluginProvider):
         """
         return (
             ConfigEntry(
-                key=CONF_PARTY_AWESOME,
-                type=ConfigEntryType.BOOLEAN,
-                default_value=False,
-                category="settings",
-            ),
-            ConfigEntry(
                 key=CONF_BRIGHTNESS,
                 type=ConfigEntryType.INTEGER,
                 default_value=DEFAULT_BRIGHTNESS,
                 range=(0, 100),
-                depends_on=CONF_PARTY_AWESOME,
-                depends_on_value_not=True,
                 category="settings",
             ),
             ConfigEntry(
                 key=CONF_COLOR_MODE,
                 type=ConfigEntryType.STRING,
                 default_value=DEFAULT_COLOR_MODE,
-                options=[
-                    ConfigValueOption(mode, title=mode.replace("_", " ").title())
-                    for mode in COLOR_MODES
-                ],
-                depends_on=CONF_PARTY_AWESOME,
-                depends_on_value_not=True,
+                options=[ConfigValueOption(mode, title=mode.capitalize()) for mode in COLOR_MODES],
                 category="settings",
-            ),
-            ConfigEntry(
-                key=CONF_PARTY_STYLE,
-                type=ConfigEntryType.STRING,
-                default_value=DEFAULT_PARTY_STYLE,
-                options=[
-                    ConfigValueOption(value, title=value.replace("_", " ").title())
-                    for value in PARTY_STYLES
-                ],
-                category="settings",
-            ),
-            ConfigEntry(
-                key=CONF_PARTY_INTENSITY,
-                type=ConfigEntryType.STRING,
-                default_value=DEFAULT_PARTY_INTENSITY,
-                options=[
-                    ConfigValueOption(value, title=value.replace("_", " ").title())
-                    for value in PARTY_INTENSITIES
-                ],
-                depends_on=CONF_COLOR_MODE,
-                depends_on_value="party_auto",
-                category="settings",
-            ),
-            ConfigEntry(
-                key=CONF_PARTY_WHITE_AMOUNT,
-                type=ConfigEntryType.STRING,
-                default_value=DEFAULT_PARTY_WHITE_AMOUNT,
-                options=[
-                    ConfigValueOption(value, title=value.replace("_", " ").title())
-                    for value in PARTY_WHITE_AMOUNTS
-                ],
-                depends_on=CONF_COLOR_MODE,
-                depends_on_value="party_auto",
-                category="settings",
-            ),
-            ConfigEntry(
-                key=CONF_PARTY_STROBES,
-                type=ConfigEntryType.STRING,
-                default_value=DEFAULT_PARTY_STROBES,
-                options=[
-                    ConfigValueOption(value, title=value.replace("_", " ").title())
-                    for value in PARTY_STROBES
-                ],
-                depends_on=CONF_COLOR_MODE,
-                depends_on_value="party_auto",
-                category="settings",
-            ),
-            ConfigEntry(
-                key=CONF_PARTY_BLACKOUTS,
-                type=ConfigEntryType.STRING,
-                default_value=DEFAULT_PARTY_BLACKOUTS,
-                options=[
-                    ConfigValueOption(value, title=value.replace("_", " ").title())
-                    for value in PARTY_BLACKOUTS
-                ],
-                depends_on=CONF_COLOR_MODE,
-                depends_on_value="party_auto",
-                category="settings",
-            ),
-            ConfigEntry(
-                key=CONF_PARTY_COLORS,
-                type=ConfigEntryType.STRING,
-                default_value=DEFAULT_PARTY_COLORS,
-                options=[ConfigValueOption(value, title=value.title()) for value in PARTY_COLORS],
-                depends_on=CONF_COLOR_MODE,
-                depends_on_value="party_auto",
-                category="settings",
-            ),
-            ConfigEntry(
-                key=CONF_PARTY_HANDOFF,
-                type=ConfigEntryType.BOOLEAN,
-                default_value=DEFAULT_PARTY_HANDOFF,
-                depends_on=CONF_COLOR_MODE,
-                depends_on_value="party_auto",
-                category="settings",
-            ),
-            ConfigEntry(
-                key=CONF_PARTY_LIGHT_RANGE,
-                type=ConfigEntryType.STRING,
-                default_value=DEFAULT_PARTY_LIGHT_RANGE,
-                options=[
-                    ConfigValueOption(light_range, title=light_range.title())
-                    for light_range in PARTY_LIGHT_RANGES
-                ],
-                depends_on=CONF_COLOR_MODE,
-                depends_on_value="party_auto",
-                category="settings",
-            ),
-            ConfigEntry(
-                key=CONF_PARTY_FULL_WHITE,
-                type=ConfigEntryType.BOOLEAN,
-                default_value=DEFAULT_PARTY_FULL_WHITE,
-                depends_on=CONF_COLOR_MODE,
-                depends_on_value="party_auto",
-                category="settings",
-            ),
-            ConfigEntry(
-                key=CONF_PARTY_VIVID_COLORS,
-                type=ConfigEntryType.BOOLEAN,
-                default_value=DEFAULT_PARTY_VIVID_COLORS,
-                category="settings",
-            ),
-            ConfigEntry(
-                key=CONF_PARTY_COLOR_HOP,
-                type=ConfigEntryType.BOOLEAN,
-                default_value=DEFAULT_PARTY_COLOR_HOP,
-                depends_on=CONF_COLOR_MODE,
-                depends_on_value="party_auto",
-                category="settings",
-            ),
-            *(
-                ConfigEntry(
-                    key=key,
-                    type=ConfigEntryType.STRING,
-                    default_value=DEFAULT_PARTY_EFFECT,
-                    options=[
-                        ConfigValueOption(choice, title=choice.title())
-                        for choice in PARTY_EFFECT_CHOICES
-                    ],
-                    depends_on=CONF_COLOR_MODE,
-                    depends_on_value="party_auto",
-                    category="settings",
-                    advanced=True,
-                )
-                for key in CONF_PARTY_EFFECTS.values()
-            ),
-            ConfigEntry(
-                key=CONF_PARTY_NO_FLASH_LIMIT,
-                type=ConfigEntryType.BOOLEAN,
-                default_value=False,
-                category="settings",
-                advanced=True,
             ),
             ConfigEntry(
                 key=CONF_HUE_LATENCY_MS,
@@ -423,37 +231,13 @@ class HueEntertainmentProvider(PluginProvider):
         # every changed key can be applied in place (anything else, including the
         # log level, still needs the base implementation).
         settings_keys = {
-            f"values/{key}"
-            for key in (
-                CONF_BRIGHTNESS,
-                CONF_COLOR_MODE,
-                CONF_HUE_LATENCY_MS,
-                CONF_PARTY_COLOR_HOP,
-                CONF_PARTY_FULL_WHITE,
-                CONF_PARTY_LIGHT_RANGE,
-                CONF_PARTY_VIVID_COLORS,
-                CONF_PARTY_AWESOME,
-                CONF_PARTY_STYLE,
-                CONF_PARTY_INTENSITY,
-                CONF_PARTY_WHITE_AMOUNT,
-                CONF_PARTY_STROBES,
-                CONF_PARTY_BLACKOUTS,
-                CONF_PARTY_COLORS,
-                CONF_PARTY_HANDOFF,
-                CONF_PARTY_NO_FLASH_LIMIT,
-                *CONF_PARTY_EFFECTS.values(),
-            )
+            f"values/{key}" for key in (CONF_BRIGHTNESS, CONF_COLOR_MODE, CONF_HUE_LATENCY_MS)
         }
         if changed_keys and changed_keys <= settings_keys and self._bridge_manager:
             self._bridge_manager.update_settings(
                 color_mode=get_color_mode(config),
                 brightness=get_brightness(config),
                 hue_latency_ms=get_hue_latency_ms(config),
-                light_range=get_party_light_range(config),
-                full_white=get_party_full_white(config),
-                vivid_colors=get_party_vivid_colors(config),
-                color_hop=get_party_color_hop(config),
-                show=get_party_show(config),
             )
             self.config = config
             return
