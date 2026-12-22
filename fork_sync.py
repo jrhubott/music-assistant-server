@@ -334,7 +334,9 @@ class Sync:
                     f"`{feature}` no longer merges cleanly with upstream `{self.base}`. "
                     "Merge upstream into the feature branch and resolve it there."
                 )
-        excluded = [f"^{ref}" for ref in refs]
+        # taken out again by a merge that dropped their files; their commits stay in the history
+        removed = [ref for f in self.cfg.get("removed_features", []) if (ref := self.rev(f"{self.fork}/{f}"))]
+        excluded = [f"^{ref}" for ref in refs + removed]
         stray = self.git("rev-list", "--no-merges", tip, f"^{upstream_tip}", *excluded).split()
         if not stray:
             return

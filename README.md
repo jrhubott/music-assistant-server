@@ -36,6 +36,10 @@ a second target in `fork-sync.json`; **Run workflow** can pick one target. Featu
 can't be merged into it: port them onto a `<feature>-stable` branch cut from upstream `stable`
 first. Cut upstream backport PRs from upstream `stable`, never from this fork's `stable`.
 
+To remove a feature, push one merge commit onto `stable` whose files are upstream `stable` plus the
+features to keep, and move the feature from `features` to `removed_features`. Its commits stay in the
+history, so merging its branch again brings nothing back: revert that merge commit first.
+
 Don't press GitHub's **Sync fork** on `stable`: it offers to discard the merged features. A
 ruleset blocks force-pushes to it.
 
