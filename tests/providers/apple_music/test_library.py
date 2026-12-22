@@ -884,6 +884,64 @@ async def test_get_library_playlists_without_date_added_stays_none() -> None:
     assert playlists[0].date_added is None
 
 
+def _owned_by(idx: int, owner: str) -> Playlist:
+    """Build the catalog version of a library playlist, which names its owner."""
+    return Playlist(
+        item_id=f"p.{idx}",
+        provider="apple_music--test",
+        name=f"Playlist {idx}",
+        owner=owner,
+        provider_mappings=set(),
+    )
+
+
+async def _synced_owners(
+    items: list[dict[str, Any]], catalog_playlists: list[Playlist]
+) -> tuple[dict[str, str], MagicMock]:
+    """Return the owner of each listed playlist, for an account Apple has not named yet."""
+    manager, _api = _make_playlists_manager(items)
+    provider = cast("MagicMock", manager.provider)
+    provider.account_name = "Configured name"
+    provider.media_manager.get_playlist = AsyncMock(side_effect=catalog_playlists)
+
+    async def _remember(name: str) -> None:
+        provider.account_name = name
+
+    provider.remember_account_name = AsyncMock(side_effect=_remember)
+    playlists = [playlist async for playlist in manager.get_library_playlists()]
+    return {playlist.item_id: playlist.owner for playlist in playlists}, provider
+
+
+@pytest.mark.asyncio
+async def test_unshared_playlist_is_owned_by_the_apple_music_user() -> None:
+    """A playlist without a curator gets the name shown on the user's shared playlists."""
+    favorites = _library_playlist(1, has_catalog=False)
+    shared = _library_playlist(2, has_catalog=True)
+    shared["attributes"]["canEdit"] = True
+
+    owners, _provider = await _synced_owners([favorites, shared], [_owned_by(2, "Jane Doe")])
+
+    assert owners == {"p.1": "Jane Doe", "p.2": "Jane Doe"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "attributes",
+    [{"canEdit": False}, {"canEdit": True, "hasCollaboration": True}],
+    ids=["followed", "collaboration"],
+)
+async def test_somebody_elses_playlist_does_not_name_the_user(attributes: dict[str, Any]) -> None:
+    """The curator of a followed or collaborative playlist is not taken for the user."""
+    favorites = _library_playlist(1, has_catalog=False)
+    other = _library_playlist(2, has_catalog=True)
+    other["attributes"].update(attributes)
+
+    owners, provider = await _synced_owners([favorites, other], [_owned_by(2, "Someone Else")])
+
+    assert owners["p.1"] == "Configured name"
+    provider.remember_account_name.assert_not_awaited()
+
+
 def _library_artist(idx: int, *, date_added: str | None = None) -> dict[str, Any]:
     """Build a minimal me/library/artists listing item, optionally carrying a dateAdded."""
     attributes: dict[str, Any] = {"name": f"Artist {idx}"}
