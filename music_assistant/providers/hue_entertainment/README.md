@@ -74,6 +74,8 @@ Party Auto ties brightness to the song's energy: dark breakdowns with one slow a
 - **Song map**: built from the stored Smart Fades analysis (beats, bars, loudness and bass over the whole song, vocals). It gives the sections, the drops with their builds and relative size, and a style: Chill, Groove, Club or Rave. The bridge looks it up when a beat schedule arrives and places it by matching the beats. A song without an analysis runs as Groove, with the drops found in the queued audio.
 - **Style and intensity** pick the effects; a Chill song stays soft at every intensity. Each `party_effect_*` setting forces one effect on or off.
 - **White hits** sit on the beat grid. The flash limiter keeps room for the hits of the next second, so it dims colors before white.
+- **Colors**: a song keeps the same one or two colors from start to end, also through a seek. The bridge follows the queue item that plays to know when to change them.
+- **Handoff**: the Sendspin playback session tells when the next song takes over and how long the crossfade is. During it the next song's colors sweep across the room. The song then opens with a blackout and a hit on its first loud bar, unless a drop follows within eight bars or the style is chill.
 - **Awesome** (`party_awesome`) runs everything on every song. It overrides the other light settings, including the mode and brightness, but not the latency and not the flash limit.
 - **Remove the flash limit** (`party_no_flash_limit`) is a separate switch because fast flashing can cause seizures. No other setting turns it on.
 
@@ -129,6 +131,8 @@ The setup flow asks for the backend (`backend`: `hue_bridge` or `zha`), then pai
 | `party_strobes` | String | drops | When it strobes (off / drops / peaks) |
 | `party_blackouts` | String | short | Darkness before a drop (off / short / long) |
 | `party_effect_*` | String | auto | One effect: backbeat, double_tap, kick_hits, white_ring, white_build, hard_cut, white_swap or dark_gaps (auto / always / never) |
+| `party_colors` | String | auto | Colors per song (auto / one / two / all); auto is two, or all at the classic intensity |
+| `party_handoff` | Boolean | true | Sweep to the next song's colors during a crossfade, then hit on its first loud bar |
 | `party_no_flash_limit` | Boolean | false | Remove the limit of three flashes per second per light |
 | `hue_latency_ms` | Integer | 20 | Lead time lights render ahead of the playhead (0-3000) |
 

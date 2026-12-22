@@ -11,6 +11,8 @@ PARTY_INTENSITIES: Final[tuple[str, ...]] = ("classic", "normal", "hard", "bruta
 PARTY_WHITE_AMOUNTS: Final[tuple[str, ...]] = ("low", "medium", "high", "max")
 PARTY_STROBES: Final[tuple[str, ...]] = ("off", "drops", "peaks")
 PARTY_BLACKOUTS: Final[tuple[str, ...]] = ("off", "short", "long")
+# how many colors a song gets, white hits aside
+PARTY_COLORS: Final[tuple[str, ...]] = ("auto", "one", "two", "all")
 PARTY_EFFECTS: Final[tuple[str, ...]] = (
     "backbeat",
     "double_tap",
@@ -28,6 +30,8 @@ DEFAULT_PARTY_INTENSITY: Final[str] = "hard"
 DEFAULT_PARTY_WHITE_AMOUNT: Final[str] = "high"
 DEFAULT_PARTY_STROBES: Final[str] = "drops"
 DEFAULT_PARTY_BLACKOUTS: Final[str] = "short"
+DEFAULT_PARTY_COLORS: Final[str] = "auto"
+DEFAULT_PARTY_HANDOFF: Final[bool] = True
 DEFAULT_PARTY_EFFECT: Final[str] = "auto"
 
 # The style of a song that has not been analyzed yet.
@@ -44,6 +48,7 @@ _STYLE_TIERS: Final[dict[str, dict[str, int]]] = {
     "club": {"normal": 2, "hard": 3, "brutal": 4},
     "rave": {"normal": 3, "hard": 4, "brutal": 4},
 }
+_COLOR_COUNTS: Final[dict[str, int | None]] = {"one": 1, "two": 2, "all": None}
 _BLACKOUT_BEATS: Final[dict[str, int]] = {"off": 0, "short": 1, "long": 2}
 
 
@@ -58,6 +63,8 @@ class ShowSettings:
     blackouts: str = DEFAULT_PARTY_BLACKOUTS
     # choice per effect of PARTY_EFFECTS, a missing effect is on auto
     effects: Mapping[str, str] = field(default_factory=dict)
+    colors: str = DEFAULT_PARTY_COLORS
+    handoff: bool = DEFAULT_PARTY_HANDOFF
     awesome: bool = False
     flash_limit: bool = True
 
@@ -79,6 +86,10 @@ class Show:
     use_song_map: bool
     # spend less white on the smaller sections, and strobe less over vocals
     restrained: bool
+    # colors per song, None for the whole palette
+    colors: int | None
+    # carry the lights from one song into the next
+    handoff: bool
 
     @property
     def soft(self) -> bool:
@@ -103,9 +114,14 @@ def resolve_show(settings: ShowSettings, song_style: str | None) -> Show:
             slam=True,
             use_song_map=True,
             restrained=False,
+            colors=2,
+            handoff=True,
         )
     style = settings.style if settings.style != "auto" else song_style or _UNKNOWN_STYLE
     classic = settings.intensity == "classic"
+    colors = settings.colors
+    if colors == "auto":
+        colors = "all" if classic else "two"
     plain = classic or style == "chill"
     automatic = frozenset() if plain else _TIERS[_STYLE_TIERS[style][settings.intensity]]
     effects = frozenset(
@@ -123,4 +139,6 @@ def resolve_show(settings: ShowSettings, song_style: str | None) -> Show:
         slam=not plain,
         use_song_map=not classic,
         restrained=True,
+        colors=_COLOR_COUNTS[colors],
+        handoff=settings.handoff and not classic,
     )

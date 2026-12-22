@@ -30,6 +30,8 @@ CONF_PARTY_INTENSITY: Final[str] = "party_intensity"
 CONF_PARTY_WHITE_AMOUNT: Final[str] = "party_white_amount"
 CONF_PARTY_STROBES: Final[str] = "party_strobes"
 CONF_PARTY_BLACKOUTS: Final[str] = "party_blackouts"
+CONF_PARTY_COLORS: Final[str] = "party_colors"
+CONF_PARTY_HANDOFF: Final[str] = "party_handoff"
 CONF_PARTY_NO_FLASH_LIMIT: Final[str] = "party_no_flash_limit"
 # one setting per effect, keyed by the name the show knows it by
 CONF_PARTY_EFFECTS: Final[dict[str, str]] = {

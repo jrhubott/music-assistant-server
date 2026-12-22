@@ -13,12 +13,15 @@ from music_assistant.providers.sendspin_lights.party_modes import (
 )
 from music_assistant.providers.sendspin_lights.party_show import (
     DEFAULT_PARTY_BLACKOUTS,
+    DEFAULT_PARTY_COLORS,
     DEFAULT_PARTY_EFFECT,
+    DEFAULT_PARTY_HANDOFF,
     DEFAULT_PARTY_INTENSITY,
     DEFAULT_PARTY_STROBES,
     DEFAULT_PARTY_STYLE,
     DEFAULT_PARTY_WHITE_AMOUNT,
     PARTY_BLACKOUTS,
+    PARTY_COLORS,
     PARTY_EFFECT_CHOICES,
     PARTY_INTENSITIES,
     PARTY_STROBES,
@@ -34,8 +37,10 @@ from .constants import (
     CONF_PARTY_AWESOME,
     CONF_PARTY_BLACKOUTS,
     CONF_PARTY_COLOR_HOP,
+    CONF_PARTY_COLORS,
     CONF_PARTY_EFFECTS,
     CONF_PARTY_FULL_WHITE,
+    CONF_PARTY_HANDOFF,
     CONF_PARTY_INTENSITY,
     CONF_PARTY_LIGHT_RANGE,
     CONF_PARTY_NO_FLASH_LIMIT,
@@ -164,14 +169,17 @@ def get_party_show(config: ProviderConfig) -> ShowSettings:
             effect: _choice(config, key, PARTY_EFFECT_CHOICES, DEFAULT_PARTY_EFFECT)
             for effect, key in CONF_PARTY_EFFECTS.items()
         },
+        colors=_choice(config, CONF_PARTY_COLORS, PARTY_COLORS, DEFAULT_PARTY_COLORS),
+        handoff=_is_on(config, CONF_PARTY_HANDOFF, default=DEFAULT_PARTY_HANDOFF),
         awesome=is_party_awesome(config),
         flash_limit=not _is_on(config, CONF_PARTY_NO_FLASH_LIMIT),
     )
 
 
-def _is_on(config: ProviderConfig, key: str) -> bool:
-    """Return a switch that is off until it is turned on."""
-    return str(config.get_value(key)).lower() == "true"
+def _is_on(config: ProviderConfig, key: str, *, default: bool = False) -> bool:
+    """Return a stored switch, or the default when it was never set."""
+    value = config.get_value(key)
+    return default if value is None else str(value).lower() == "true"
 
 
 def _choice(config: ProviderConfig, key: str, options: Sequence[str], default: str) -> str:

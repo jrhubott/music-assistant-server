@@ -27,12 +27,14 @@ from hue_entertainment import LightColorCommand
 from music_assistant_models.enums import PlayerType
 
 from music_assistant.controllers.streams.audio_analysis import TRACK_EXPORT_AA_PRIORITY
+from music_assistant.helpers.colors import get_palette_for_url
 from music_assistant.providers.sendspin.bridge_role import (
     COLOR_BRIDGE_ROLE_ID,
     VISUALIZER_BRIDGE_ROLE_ID,
     BridgeColorRole,
     BridgeVisualizerRole,
 )
+from music_assistant.providers.sendspin.player import SendspinPlayer
 from music_assistant.providers.sendspin_lights.analyzer import AudioAnalyzer
 from music_assistant.providers.sendspin_lights.song_map import build_song_map
 
@@ -64,6 +66,7 @@ if TYPE_CHECKING:
         SendspinServer,
     )
     from aiosendspin.server.roles.visualizer.features import ExtractedFrame
+    from music_assistant_models.player_queue import PlayerQueue
     from music_assistant_models.queue_item import QueueItem
 
     from music_assistant.models.audio_analysis import AudioAnalysisData
@@ -87,6 +90,18 @@ _VISUALIZER_RATE_HZ = 20
 # Session start retries when the bridge is slow to complete the DTLS handshake.
 _ENTERTAINMENT_START_ATTEMPTS = 6
 _ENTERTAINMENT_START_BACKOFF_S = 1.5
+
+# Render ticks between two looks at which song plays and which one is next.
+_FOLLOW_TICKS = 15
+
+_COLOR_FIELDS = (
+    "background_dark",
+    "background_light",
+    "primary",
+    "accent",
+    "on_dark",
+    "on_light",
+)
 
 # Furthest a scheduled beat may sit from the analyzed one to belong to the same song.
 _BEAT_MATCH_US = 5_000
@@ -123,6 +138,9 @@ class HueEntertainmentBridge:
         self._entertainment_starting: bool = False
         self._song_map_task: asyncio.Task[None] | None = None
         self._song: tuple[str, AudioAnalysisData, SongMap] | None = None
+        self._follow_countdown = 0
+        self._next_item_id: str | None = None
+        self._next_palette_task: asyncio.Task[None] | None = None
         self._hue_latency_us: int = get_hue_latency_ms(self.provider.config) * 1000
 
     async def start(self) -> None:
@@ -212,6 +230,7 @@ class HueEntertainmentBridge:
     async def stop(self) -> None:
         """Stop the bridge."""
         self._cancel_song_map()
+        self._forget_next_song()
         self._cancel_render_loop()
         if self._stop_debounce_task and not self._stop_debounce_task.done():
             self._stop_debounce_task.cancel()
@@ -389,14 +408,7 @@ class HueEntertainmentBridge:
         if self._analyzer is None or payload.color is None:
             return
         update: dict[str, tuple[int, int, int] | None] = {}
-        for name in (
-            "background_dark",
-            "background_light",
-            "primary",
-            "accent",
-            "on_dark",
-            "on_light",
-        ):
+        for name in _COLOR_FIELDS:
             value = getattr(payload.color, name)
             if isinstance(value, UndefinedField):
                 continue
@@ -412,7 +424,7 @@ class HueEntertainmentBridge:
 
     async def _load_song_map(self, beats: list[BeatTiming]) -> None:
         """Hand the renderer the map of the song these beats belong to."""
-        queue = self.mass.player_queues.get_active_queue(self.target.client_id)
+        queue = self._get_queue()
         if queue is None or self._analyzer is None:
             return
         # around a track change the queue can still name the song before or after this one
@@ -452,6 +464,76 @@ class HueEntertainmentBridge:
         song_map = build_song_map(analysis, _genres(item))
         return None if song_map is None else (item.queue_item_id, analysis, song_map)
 
+    def _follow_songs(self) -> None:
+        """Tell the renderer which song plays, and when the next one takes over."""
+        if self._analyzer is None:
+            return
+        queue = self._get_queue()
+        if queue is not None and queue.current_item is not None:
+            self._analyzer.set_song(
+                queue.current_item.queue_item_id, self.sendspin_server.clock.now_us()
+            )
+        upcoming = self._get_upcoming_song()
+        if upcoming is None:
+            self._forget_next_song()
+            return
+        item, start_us = upcoming
+        # a crossfade makes the item start past its beginning, by what was already heard
+        overlap_s = item.streamdetails.seek_position if item.streamdetails else 0
+        self._analyzer.plan_handoff(item.queue_item_id, start_us, int(overlap_s * 1_000_000))
+        if item.queue_item_id != self._next_item_id:
+            self._forget_next_palette()
+            self._next_item_id = item.queue_item_id
+            self._next_palette_task = self.mass.create_task(self._load_next_palette(item))
+
+    def _get_queue(self) -> PlayerQueue | None:
+        """Return the queue whose music the lights follow."""
+        # the player that Music Assistant shows for the lights can have an id of its own
+        player = self.mass.players.get_player_by_protocol(self.target.client_id)
+        return None if player is None else self.mass.players.get_active_queue(player)
+
+    def _get_upcoming_song(self) -> tuple[QueueItem, int] | None:
+        """Return the queue item that follows the one playing, and when it takes over."""
+        if self._sendspin_client is None:
+            return None
+        for client in self._sendspin_client.group.clients:
+            player = self.mass.players.get_protocol(client.client_id)
+            if not isinstance(player, SendspinPlayer):
+                continue
+            if (upcoming := player.playback_session.upcoming_item()) is None:
+                continue
+            _, media, start_us = upcoming
+            if not media.source_id or not media.queue_item_id:
+                return None
+            item = self.mass.player_queues.get_item(media.source_id, media.queue_item_id)
+            return None if item is None else (item, start_us)
+        return None
+
+    async def _load_next_palette(self, item: QueueItem) -> None:
+        """Hand the renderer the cover colors of the next song."""
+        if item.image is None or self._analyzer is None:
+            return
+        # the same url the players controller warms the palette cache with
+        url = self.mass.metadata.get_image_url(item.image, size=512, prefer_stream_server=True)
+        palette = await get_palette_for_url(self.mass, url)
+        if palette is not None:
+            self._analyzer.set_next_palette(
+                item.queue_item_id, {name: getattr(palette, name) for name in _COLOR_FIELDS}
+            )
+
+    def _forget_next_song(self) -> None:
+        """Drop the plan for the next song."""
+        self._forget_next_palette()
+        if self._analyzer is not None:
+            self._analyzer.cancel_handoff()
+
+    def _forget_next_palette(self) -> None:
+        """Stop looking up the colors of a song that is no longer next."""
+        self._next_item_id = None
+        if self._next_palette_task is not None and not self._next_palette_task.done():
+            self._next_palette_task.cancel()
+        self._next_palette_task = None
+
     # -- Render loop --
 
     def _start_render_loop(self) -> None:
@@ -474,6 +556,10 @@ class HueEntertainmentBridge:
         try:
             # Skip this tick when not ready (stream down) but keep the loop
             # alive so it recovers once the connection is back.
+            self._follow_countdown -= 1
+            if self._follow_countdown < 0:
+                self._follow_countdown = _FOLLOW_TICKS
+                self._follow_songs()
             if self._analyzer is not None and self.target.is_streaming:
                 # Render slightly ahead of the playhead to compensate for the light lag.
                 server_now = self.sendspin_server.clock.now_us() + self._hue_latency_us

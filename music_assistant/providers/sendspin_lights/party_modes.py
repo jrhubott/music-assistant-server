@@ -109,6 +109,9 @@ _TRACK_SETTLE_AFTER_US: Final[int] = 3_000_000
 _DROP_CONFIRM_FROM_US: Final[int] = 500_000
 _DROP_CONFIRM_MIN_FRAMES: Final[int] = 5
 
+# The second tone of a look when a song has a single color.
+_SINGLE_COLOR_SHADE: Final[float] = 0.25
+
 _FLASH_DELTA: Final[float] = 0.1
 _FLASHES_PER_SECOND: Final[int] = 3
 _FLASH_WINDOW_US: Final[int] = 1_000_000
@@ -152,6 +155,15 @@ _BIG_DROP_BEATS: Final[int] = 24
 _ENCORE_BEAT: Final[int] = 16
 _ENCORE_BEATS: Final[int] = 2
 
+# A new song opens on its first loud bar, unless that is taken by a drop close behind it.
+_OPENING_IMPACT: Final[float] = 0.4
+_OPENING_CLEAR_BARS: Final[int] = 8
+# Without a song map the loudness of the new song has to settle first.
+_OPENING_SETTLE_US: Final[int] = 6_000_000
+_OPENING_TIMEOUT_US: Final[int] = 90_000_000
+# Part of a handoff that one light takes to change over.
+_HANDOFF_SPREAD: Final[float] = 0.35
+
 _ACCENT_MIN: Final[float] = 0.45
 _ACCENT_RATIO: Final[float] = 1.5
 _ACCENT_ALPHA: Final[float] = 0.15
@@ -194,6 +206,15 @@ _LIGHT_PROFILES: Final[dict[str, _LightProfile]] = {
         breakdown=0.1, calm=1.2, groove=0.4, peak=0.65, build=0.55, dip=0.2, hold=1.0, gain=1.25
     ),
 }
+
+
+@dataclass(frozen=True, slots=True)
+class Handoff:
+    """The colors of the next song on their way in."""
+
+    palette: list[RGB]
+    # how far the room has changed over, 0-1
+    progress: float
 
 
 class _Section(StrEnum):
@@ -349,6 +370,8 @@ class PartyEngine:
             "white_swap": self._white_swap,
         }
         self._future: deque[tuple[int, float]] = deque(maxlen=_FUTURE_FRAMES)
+        # start of a song that has not had its opening hit yet
+        self._opening_us: int | None = None
         self.reset()
 
     def reset(self) -> None:
@@ -450,6 +473,14 @@ class PartyEngine:
         """
         self._color_hop = enabled
 
+    def start_song(self, timestamp_us: int) -> None:
+        """
+        Have Party Auto open a song that follows another one with a hit on its first loud bar.
+
+        :param timestamp_us: Playback time the song starts at.
+        """
+        self._opening_us = timestamp_us
+
     def mark_track_start(self, timestamp_us: int) -> None:
         """
         Record where a new track starts, so its opening is not mistaken for a drop.
@@ -478,6 +509,7 @@ class PartyEngine:
         spectrum: list[float],
         beat: BeatEvent | None,
         peak_us: int | None,
+        handoff: Handoff | None = None,
     ) -> list[RGB]:
         """
         Return one color per channel.
@@ -488,13 +520,21 @@ class PartyEngine:
         :param spectrum: The current normalized spectrum.
         :param beat: The latest scheduled beat, or None without a schedule.
         :param peak_us: Time of the latest onset, used without a schedule.
+        :param handoff: The next song's colors while Party Auto blends into that song.
         """
         self._update_clock(beat, peak_us)
         self._update_bands(now_us, spectrum)
         self._update_energy(now_us)
         if mode == "party_auto":
             self._update_section(now_us)
+            palette = self._song_colors(palette)
         colors = self._effects[mode](now_us, palette)
+        if mode == "party_auto" and handoff is not None and self._show.handoff:
+            # a running drop holds a color of the old song, the new one picks its own
+            drop_color, self._drop_color = self._drop_color, None
+            incoming = self._party_auto(now_us, self._song_colors(handoff.palette))
+            self._drop_color = drop_color
+            colors = self._sweep(colors, incoming, handoff.progress)
         if not self._show_settings.flash_limit:
             return colors
         reserved = 0
@@ -551,6 +591,8 @@ class PartyEngine:
         """Swap two contrasting colors between alternating lights."""
         first = _pick(palette, self._bar)
         second = _pick(palette, self._bar + max(1, len(palette) // 2))
+        if len(palette) == 1:
+            second = _scale(first, _SINGLE_COLOR_SHADE)
         divisor = math.ceil(_MIN_SWAP_US / self._interval_us)
         swap = max(self._beat_index, 0) // divisor
         level = 0.7 + 0.3 * self._hit(now_us, 180_000.0)
@@ -622,7 +664,7 @@ class PartyEngine:
 
     def _breakdown(self, now_us: int, palette: list[RGB]) -> list[RGB]:
         """Keep the room dark with one slow accent of color moving through it."""
-        color = _pick(palette, self._bar)
+        color = _pick(palette, 0 if self._show.colors else self._bar)
         floor = self._profile.breakdown
         seconds = now_us / 1_000_000.0
         sweep = 0.5 + 0.5 * math.sin(seconds * math.tau / _BREAKDOWN_SWEEP_S)
@@ -787,6 +829,23 @@ class PartyEngine:
             return lifted
         blinder = _BLINDER_AMOUNT * self._hit(now_us, _BLINDER_DECAY_US)
         return [_lerp(color, self._hit_white, blinder) for color in lifted]
+
+    def _song_colors(self, palette: list[RGB]) -> list[RGB]:
+        """Cut a palette down to its first color and the ones that contrast most with it."""
+        if self._show.colors is None or len(palette) <= self._show.colors:
+            return palette
+        lead = palette[0]
+        others = sorted(palette[1:], key=lambda color: math.dist(color, lead), reverse=True)
+        return [lead, *others[: self._show.colors - 1]]
+
+    def _sweep(self, colors: list[RGB], incoming: list[RGB], progress: float) -> list[RGB]:
+        """Change the room over to the incoming colors, one light after the other."""
+        last = max(1, self._count - 1)
+        front = progress * (1.0 + _HANDOFF_SPREAD)
+        return [
+            _lerp(old, new, max(0.0, min(1.0, (front - rank / last) / _HANDOFF_SPREAD)))
+            for old, new, rank in zip(colors, incoming, self._ranks, strict=True)
+        ]
 
     # -- White hits --
 
@@ -1023,8 +1082,10 @@ class PartyEngine:
         elif now_us >= self._next_scan_us:
             self._next_scan_us = now_us + _DROP_SCAN_US
             self._scan_for_drop(now_us)
+        self._plan_opening(now_us)
         if self._drop_at_us is not None:
             if now_us >= self._drop_at_us:
+                self._opening_us = None
                 self._drop_start_us = self._drop_at_us
                 beats = _BIG_DROP_BEATS if self._has_encore() else _DROP_BEATS
                 self._drop_until_us = now_us + beats * self._interval_us
@@ -1061,6 +1122,43 @@ class PartyEngine:
         self._build_start_us = build_us
         self._drop_at_us = self._song_anchor_us + int(drop.at_s * 1_000_000)
         self._drop_impact = drop.impact
+
+    def _plan_opening(self, now_us: int) -> None:
+        """Schedule the hit that opens a new song, one bar ahead of its first loud bar."""
+        if self._opening_us is None or self._drop_at_us is not None or self._beat_us < 0:
+            return
+        waited_us = now_us - self._opening_us
+        if not self._show.handoff or self._show.soft or waited_us > _OPENING_TIMEOUT_US:
+            self._opening_us = None
+            return
+        next_bar_us = self._beat_us + (4 - self._bar_beat) * self._interval_us
+        if self._beat_us < self._opening_us or next_bar_us - now_us < self._dip_us():
+            return
+        at_us: int | None = None
+        if self._song is not None and self._show.use_song_map:
+            at_us = self._mapped_opening(self._song, now_us, next_bar_us)
+        elif waited_us > _OPENING_SETTLE_US and self._section in (_Section.GROOVE, _Section.PEAK):
+            at_us = next_bar_us
+        if at_us is None:
+            return
+        self._drop_at_us = at_us
+        self._drop_minimum = 0.0
+        self._drop_impact = _OPENING_IMPACT
+        self._build_start_us = now_us
+
+    def _mapped_opening(self, song: SongMap, now_us: int, next_bar_us: int) -> int | None:
+        """Return the first loud bar on the song map, once it is a bar away and no drop is near."""
+        loud_s = song.next_loud(self._song_position(next_bar_us))
+        if loud_s is None:
+            return None
+        bar_us = 4 * self._interval_us
+        at_us = max(next_bar_us, self._song_anchor_us + int(loud_s * 1_000_000))
+        drop = song.next_drop(self._song_position(now_us))
+        if drop is not None:
+            drop_us = self._song_anchor_us + drop.at_s * 1_000_000
+            if drop_us < at_us + _OPENING_CLEAR_BARS * bar_us:
+                return None
+        return at_us if at_us - now_us <= bar_us else None
 
     def _start_phrase(self) -> None:
         """Count phrases from this bar on, and open the new part with another look."""
