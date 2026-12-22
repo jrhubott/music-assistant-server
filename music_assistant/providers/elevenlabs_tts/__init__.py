@@ -37,7 +37,17 @@ from music_assistant_models.streamdetails import StreamDetails
 from music_assistant.helpers.throttle_retry import ThrottlerManager, throttle_with_retries
 from music_assistant.models.plugin import PluginProvider, TTSEngine
 
-from .constants import CACHE_MAX_AGE, CONF_API_KEY, CONF_MODEL, CONF_VOICES, DEFAULT_MODEL
+from .constants import (
+    CACHE_MAX_AGE,
+    CONF_API_KEY,
+    CONF_CUSTOM_STYLE,
+    CONF_MODEL,
+    CONF_VOICES,
+    DEFAULT_MODEL,
+    EXPRESSIVE_MODEL_PREFIXES,
+    SPEECH_CUES,
+    STYLE_SETTINGS,
+)
 from .helpers import Voice, build_speech_payload, list_models, list_voices, request_speech
 
 if TYPE_CHECKING:
@@ -137,12 +147,33 @@ class ElevenLabsTTSProvider(PluginProvider):
                 ],
                 category="features",
             ),
+            ConfigEntry(
+                key=CONF_CUSTOM_STYLE,
+                type=ConfigEntryType.BOOLEAN,
+                required=False,
+                default_value=False,
+                category="features",
+            ),
+            *(
+                ConfigEntry(
+                    key=key,
+                    type=ConfigEntryType.INTEGER,
+                    required=False,
+                    default_value=default,
+                    range=(lowest, highest),
+                    category="features",
+                    depends_on=CONF_CUSTOM_STYLE,
+                )
+                for key, (default, lowest, highest) in STYLE_SETTINGS.items()
+            ),
         )
 
     async def get_tts_engines(self) -> list[TTSEngine]:
         """Return one TTS engine per voice picked in the settings, all voices when none are."""
+        speech_cues = SPEECH_CUES if self._model.startswith(EXPRESSIVE_MODEL_PREFIXES) else ()
         return [
-            TTSEngine(id=voice.id, name=voice.name, provider=self) for voice in self._offered_voices
+            TTSEngine(id=voice.id, name=voice.name, provider=self, speech_cues=speech_cues)
+            for voice in self._offered_voices
         ]
 
     async def get_tts_message(
@@ -159,14 +190,17 @@ class ElevenLabsTTSProvider(PluginProvider):
         :param language: Optional language code, ignored by models that detect the language.
         :param engine_id: The id of the voice to render with, defaults to the first voice.
         :param options: Optional voice settings: stability, similarity_boost, style, speed
-            and use_speaker_boost. Other options are ignored.
+            and use_speaker_boost. They win over those of the provider settings, other options
+            are ignored.
         :return: StreamDetails for the (cached) audio clip.
         """
         if not engine_id:
             if not (voices := self._offered_voices):
                 raise InvalidDataError("The ElevenLabs account has no voices")
             engine_id = voices[0].id
-        payload = build_speech_payload(message, self._model, language, options)
+        payload = build_speech_payload(
+            message, self._model, language, self._style_options | (options or {})
+        )
         clip_id = await self._render_clip(engine_id, payload)
         return StreamDetails(
             provider=self.instance_id,
@@ -191,6 +225,16 @@ class ElevenLabsTTSProvider(PluginProvider):
     def _model(self) -> str:
         """Return the id of the configured model."""
         return str(self.get_config_value(CONF_MODEL) or DEFAULT_MODEL)
+
+    @property
+    def _style_options(self) -> dict[str, Any]:
+        """Return the voice settings of the provider settings, empty to use those of the voice."""
+        if not self.get_config_value(CONF_CUSTOM_STYLE):
+            return {}
+        return {
+            key: self.get_config_value(key, default=default, return_type=int) / 100
+            for key, (default, _, _) in STYLE_SETTINGS.items()
+        }
 
     @property
     def _offered_voices(self) -> list[Voice]:

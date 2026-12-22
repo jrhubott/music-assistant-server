@@ -11,6 +11,26 @@
     "voices": {
       "label": "Voices",
       "description": "The voices to offer in Music Assistant. Leave empty to offer all voices of your ElevenLabs account. A voice that is not offered can no longer be used by the features it was selected for."
+    },
+    "custom_style": {
+      "label": "Adjust Voice Style",
+      "description": "Use the settings below for all voices. Turn this off to use the settings stored with each voice in your ElevenLabs account."
+    },
+    "stability": {
+      "label": "Stability",
+      "description": "A lower value sounds livelier and varies more, a higher value sounds steadier and can become monotonous. Eleven v3 only knows three steps and uses the nearest one."
+    },
+    "similarity_boost": {
+      "label": "Similarity",
+      "description": "How closely the speech keeps to the original voice."
+    },
+    "style": {
+      "label": "Style",
+      "description": "How much to exaggerate the style of the voice. A higher value takes longer to render and can sound less steady."
+    },
+    "speed": {
+      "label": "Speed",
+      "description": "How fast the voice speaks, where 100 is its normal speed."
     }
   },
   "setup_flow": {
