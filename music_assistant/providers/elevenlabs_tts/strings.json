@@ -26,11 +26,11 @@
     },
     "style": {
       "label": "Style",
-      "description": "How much to exaggerate the style of the voice. A higher value takes longer to render and can sound less steady."
+      "description": "How much to exaggerate the style of the voice. A higher value takes longer to render and can sound less steady. Not used by Eleven v4."
     },
     "speed": {
       "label": "Speed",
-      "description": "How fast the voice speaks, where 100 is its normal speed."
+      "description": "How fast the voice speaks, where 100 is its normal speed. Not used by Eleven v4."
     }
   },
   "setup_flow": {

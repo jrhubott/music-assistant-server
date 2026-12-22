@@ -89,7 +89,7 @@ class FakeElevenLabs:
             return self._error(self.models_status)
         return web.json_response(
             [
-                {"model_id": "eleven_v4", "name": "Eleven v4", "can_do_text_to_speech": True},
+                {"model_id": "eleven_v3", "name": "Eleven v3", "can_do_text_to_speech": True},
                 {"model_id": "scribe", "name": "Scribe", "can_do_text_to_speech": False},
             ]
         )
@@ -171,7 +171,7 @@ async def test_init_fails_on_a_refused_key(http_session: ClientSession, tmp_path
 async def test_model_options(provider: ElevenLabsTTSProvider) -> None:
     """Only the speech models are offered, next to the default one."""
     entry, *_ = await provider.get_config_entries()
-    assert [option.value for option in entry.options] == [DEFAULT_MODEL, "eleven_v4"]
+    assert [option.value for option in entry.options] == [DEFAULT_MODEL, "eleven_v3"]
 
 
 async def test_model_options_before_init(http_session: ClientSession, tmp_path: Path) -> None:
@@ -315,7 +315,7 @@ def test_payload_voice_settings() -> None:
         "voice": "x",
         "stability": "",
     }
-    assert build_speech_payload("hi", "eleven_v4", None, options)["voice_settings"] == {
+    assert build_speech_payload("hi", "eleven_v3", None, options)["voice_settings"] == {
         "style": 0.0,
         "speed": 1.1,
         "use_speaker_boost": False,
@@ -323,6 +323,17 @@ def test_payload_voice_settings() -> None:
     assert "voice_settings" not in build_speech_payload("hi", "eleven_v4", None, {"voice": "x"})
     with pytest.raises(InvalidDataError, match="speed"):
         build_speech_payload("hi", "eleven_v4", None, {"speed": "fast"})
+
+
+@pytest.mark.parametrize("model", ["eleven_v4", "eleven_v4_turbo"])
+def test_payload_leaves_out_the_settings_v4_lacks(model: str) -> None:
+    """The v4 models get no style and speed, and no voice settings when nothing else is set."""
+    options = {"stability": 0.7, "similarity_boost": 0.8, "style": 0.2, "speed": 1.1}
+    assert build_speech_payload("Hi", model, None, options)["voice_settings"] == {
+        "stability": 0.7,
+        "similarity_boost": 0.8,
+    }
+    assert "voice_settings" not in build_speech_payload("Hi", model, None, {"speed": 1.1})
 
 
 def test_payload_rounds_the_stability_of_v3() -> None:
@@ -336,7 +347,7 @@ def test_payload_rounds_the_stability_of_v3() -> None:
 
 @pytest.mark.parametrize(
     ("model", "expressive"),
-    [("eleven_v3", True), ("eleven_v4_turbo", True), (DEFAULT_MODEL, False)],
+    [("eleven_v3", True), ("eleven_v4_turbo", True), ("eleven_multilingual_v2", False)],
 )
 @pytest.mark.usefixtures("api")
 async def test_speech_cues(
@@ -355,9 +366,13 @@ async def test_voice_style_settings(
     prov = create_provider(http_session, tmp_path, **{CONF_STABILITY: 30, CONF_SPEED: 110})
     await prov.handle_async_init()
     await prov.get_tts_message("Hi", engine_id="v1")
-    prov = create_provider(
-        http_session, tmp_path, **{CONF_CUSTOM_STYLE: 1, CONF_STABILITY: 30, CONF_SPEED: 110}
-    )
+    config_values: dict[str, str | int | list[str]] = {
+        CONF_MODEL: "eleven_multilingual_v2",
+        CONF_CUSTOM_STYLE: 1,
+        CONF_STABILITY: 30,
+        CONF_SPEED: 110,
+    }
+    prov = create_provider(http_session, tmp_path, **config_values)
     await prov.handle_async_init()
     await prov.get_tts_message("Hi", engine_id="v1", options={"speed": "0.9"})
     before, after = (payload for _, _, payload in api.speech_requests)

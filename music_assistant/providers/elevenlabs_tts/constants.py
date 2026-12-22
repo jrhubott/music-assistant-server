@@ -14,7 +14,7 @@ CONF_STYLE: Final[str] = "style"
 CONF_SPEED: Final[str] = "speed"
 
 API_BASE_URL: Final[str] = "https://api.elevenlabs.io"
-DEFAULT_MODEL: Final[str] = "eleven_multilingual_v2"
+DEFAULT_MODEL: Final[str] = "eleven_v4"
 # the voice settings by key, as percentages: (default, lowest, highest)
 STYLE_SETTINGS: Final[dict[str, tuple[int, int, int]]] = {
     CONF_STABILITY: (50, 0, 100),
@@ -22,6 +22,8 @@ STYLE_SETTINGS: Final[dict[str, tuple[int, int, int]]] = {
     CONF_STYLE: (0, 0, 100),
     CONF_SPEED: (100, 70, 120),
 }
+# the voice settings that the Eleven v4 models do not have
+V4_UNSUPPORTED_SETTINGS: Final[tuple[str, ...]] = (CONF_STYLE, CONF_SPEED)
 # models that perform a cue in square brackets, every other one may read it out loud
 EXPRESSIVE_MODEL_PREFIXES: Final[tuple[str, ...]] = ("eleven_v3", "eleven_v4")
 # the documented cues that suit a voice speaking to listeners
