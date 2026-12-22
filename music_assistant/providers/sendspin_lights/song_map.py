@@ -122,6 +122,11 @@ class SongMap:
         index = bisect.bisect_right(self.sections, position_s, key=lambda item: item.start_s) - 1
         return self.sections[max(0, index)]
 
+    @property
+    def biggest_drop(self) -> SongDrop | None:
+        """Return the drop with the most impact, the first one of equals."""
+        return max(self.drops, key=lambda drop: drop.impact, default=None)
+
     def next_loud(self, position_s: float) -> float | None:
         """
         Return the first position from here on that is in a groove or peak section, if any.

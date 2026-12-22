@@ -76,7 +76,7 @@ Party Auto ties brightness to the song's energy: dark breakdowns with one slow a
 - **White hits** sit on the beat grid. The flash limiter keeps room for the hits of the next second, so it dims colors before white.
 - **Colors**: a song keeps the same one or two colors from start to end, also through a seek. The bridge follows the queue item that plays to know when to change them.
 - **Handoff**: the Sendspin playback session tells when the next song takes over and how long the crossfade is. During it the next song's colors sweep across the room. The song then opens with a blackout and a hit on its first loud bar, unless a drop follows within eight bars or the style is chill.
-- **Awesome** (`party_awesome`) runs everything on every song. It overrides the other light settings, including the mode and brightness, but not the latency and not the flash limit.
+- **Awesome** (`party_awesome`) pushes the style of each song to its limit. It overrides the other light settings, including the mode and brightness, but not the style, the latency and the flash limit. A song without an analysis runs as Club. Chill stays without strobes and blackouts and swells to white once, on its biggest drop. Groove gets the backbeat, double tap, white ring and white build, strobes on big drops and one beat of blackout. Club gets every effect, strobes on every drop and two beats of blackout. Rave adds strobes at the end of peak phrases, also over vocals, and no longer spares small sections and drops.
 - **Remove the flash limit** (`party_no_flash_limit`) is a separate switch because fast flashing can cause seizures. No other setting turns it on.
 
 ## Hue streaming layer
@@ -124,7 +124,7 @@ The setup flow asks for the backend (`backend`: `hue_bridge` or `zha`), then pai
 | `party_full_white` | Boolean | false | Run Party Auto's white flashes and blinders at 100% instead of 85% |
 | `party_vivid_colors` | Boolean | false | Party Auto uses the Party mode's vivid colors in a random order, new for every track, instead of the album colors |
 | `party_color_hop` | Boolean | false | Party Auto adds a color hop look to its grooves and peaks: a color per light, fading to the next every 8 beats, with a beat pulse |
-| `party_awesome` | Boolean | false | Everything at maximum, overriding the other light settings |
+| `party_awesome` | Boolean | false | Push the style of each song to its limit, overriding the other light settings except the style |
 | `party_style` | String | auto | Party Auto style (auto / chill / groove / club / rave) |
 | `party_intensity` | String | hard | How hard Party Auto hits (classic / normal / hard / brutal) |
 | `party_white_amount` | String | high | How often it hits with white (low / medium / high / max) |

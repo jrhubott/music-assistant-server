@@ -257,10 +257,20 @@ def test_effect_choices_override_the_show() -> None:
     assert resolve_show(never, None).effects == set(PARTY_EFFECTS) - {"backbeat"}
 
 
-def test_awesome_ignores_every_other_choice() -> None:
-    """Awesome runs everything on a chill song with all other settings turned down."""
+@pytest.mark.parametrize(
+    ("style", "effects", "strobes", "blackout_beats"),
+    [
+        ("chill", set(), "off", 0),
+        ("groove", {"backbeat", "double_tap", "white_ring", "white_build"}, "big_drops", 1),
+        ("club", set(PARTY_EFFECTS), "drops", 2),
+        ("rave", set(PARTY_EFFECTS), "peaks", 2),
+    ],
+)
+def test_awesome_pushes_each_style_to_its_limit(
+    style: str, effects: set[str], strobes: str, blackout_beats: int
+) -> None:
+    """Awesome follows the song or the set style, and ignores every other choice."""
     turned_down = ShowSettings(
-        style="chill",
         intensity="classic",
         white_amount="low",
         strobes="off",
@@ -268,9 +278,41 @@ def test_awesome_ignores_every_other_choice() -> None:
         effects=dict.fromkeys(PARTY_EFFECTS, "never"),
         awesome=True,
     )
-    show = resolve_show(turned_down, "chill")
-    assert show.effects == set(PARTY_EFFECTS)
-    assert (show.strobes, show.blackout_beats) == ("peaks", 2)
+    show = resolve_show(turned_down, style)
+    assert show.effects == effects
+    assert (show.style, show.strobes, show.blackout_beats) == (style, strobes, blackout_beats)
+    assert show.restrained is (style != "rave")
+    assert resolve_show(replace(turned_down, style=style), "club") == show
+
+
+def test_awesome_treats_an_unknown_song_as_club() -> None:
+    """Without an analysis Awesome goes for more than the usual groove."""
+    assert resolve_show(ShowSettings(awesome=True), None).style == "club"
+    assert resolve_show(ShowSettings(intensity="hard"), None).style == "groove"
+
+
+def test_an_awesome_chill_song_swells_to_white_once() -> None:
+    """Only the biggest drop turns white, slowly, and the rest of the song stays in color."""
+    song = _song_map()
+    frames = _play(ShowSettings(style="chill", awesome=True), song=song, seconds=130)
+    white = [i * _TICK_US / 1e6 for i, frame in enumerate(frames) if min(map(min, frame)) > 0.5]
+    biggest = song.biggest_drop
+    assert biggest is not None
+    assert white
+    assert biggest.at_s + _BEAT_S / 2 < white[0]
+    assert white[-1] < biggest.at_s + 8 * _BEAT_S
+    assert _most_flashes(frames) <= 3
+    assert not _white_part(_play(ShowSettings(style="chill", intensity="brutal"), song=song))
+
+
+def test_awesome_groove_strobes_on_big_drops_only() -> None:
+    """A smaller drop hits without a strobe."""
+    show = ShowSettings(style="groove", awesome=True)
+    engine = PartyEngine(_row(2), random.Random(1), show=show)  # noqa: S311
+    engine._drop_impact = 0.6
+    assert engine._drop_strobe_beats() == 0
+    engine._drop_impact = 0.9
+    assert engine._drop_strobe_beats() == 4
 
 
 @pytest.mark.parametrize("effect", PARTY_EFFECTS)
