@@ -108,3 +108,22 @@ async def test_a_bed_stays_ducked_until_its_short_fade() -> None:
 
     assert _rms(mix, 2.1, 18.9) == pytest.approx(LEVEL / 2, abs=0.005)
     assert _rms(mix, 19.9, 20.0) < LEVEL * 0.1
+
+
+@pytest.mark.parametrize(("fade", "lost_seconds"), [(4.0, 3.9), (0.5, 0.6), (0.0, 0.15)])
+async def test_shorter_fades_keep_the_music_up_between_the_songs(
+    fade: float, lost_seconds: float
+) -> None:
+    """The music under a voice is only gone for as long as the two fades take."""
+    style = VoiceOverStyle(duck_depth=0.0, ease_in_seconds=fade, fade_out_seconds=fade)
+    ending = await _render(
+        VoiceLeadInFade(logging.getLogger(), style), _constant(LEVEL, 20.0), _constant(0.0, 18.0)
+    )
+    following = await _render(
+        VoiceOverFade(logging.getLogger(), style), _constant(0.0, 10.0), _constant(LEVEL, 12.0)
+    )
+    mix = np.concatenate([ending, following])
+
+    quiet = sum(_rms(mix, at / 20, (at + 1) / 20) < LEVEL / 2 for at in range(20 * 30))
+
+    assert quiet / 20 <= lost_seconds + 0.1

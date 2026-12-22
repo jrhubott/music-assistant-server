@@ -24,6 +24,10 @@
       "label": "Weather Request Timeout",
       "description": "How long to wait for the weather provider to respond, in seconds, before giving up."
     },
+    "guest_requests": {
+      "label": "Mention Party Requests",
+      "description": "Let the host mention who requested the songs around a break at a party, and pass on the messages of those guests. The AI is told to leave out anything offensive, but it can miss something. Remove a shout-out in the party screen to keep it off the air."
+    },
     "voice_blend": {
       "label": "Blend Voice With Music",
       "description": "Bring the host in over the end of one song and carry it into the start of the next, like a radio DJ. Follows the crossfade of the player: with crossfade off, the host talks between the songs."
@@ -38,7 +42,15 @@
     },
     "voice_blend_music_dip": {
       "label": "Music Dip Under Voice",
-      "description": "How many decibels the music drops while the host talks over it. A higher value makes the voice stand out more."
+      "description": "How many decibels the music drops while the host talks over it. A higher value makes the voice stand out more, 0 keeps the music at full volume."
+    },
+    "voice_blend_fade_out": {
+      "label": "Fade Out of the Ending Song",
+      "description": "How many seconds the song that ends takes to fade away under the host. A lower value keeps the music up longer. At most half of the time the host talks over that song is used."
+    },
+    "voice_blend_fade_in": {
+      "label": "Fade In of the Next Song",
+      "description": "How many seconds the next song takes to come up under the host. Set it to 0 to start it right away."
     },
     "voice_blend_unknown_intro": {
       "label": "Talk Over Unknown Intros",
