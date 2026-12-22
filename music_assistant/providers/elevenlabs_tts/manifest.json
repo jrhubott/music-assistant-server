@@ -1,0 +1,13 @@
+{
+  "type": "plugin",
+  "domain": "elevenlabs_tts",
+  "stage": "alpha",
+  "name": "ElevenLabs Text-to-speech",
+  "description": "Turns text into speech using the voices of your ElevenLabs account.",
+  "codeowners": ["@jrhubott"],
+  "provides": ["tts"],
+  "multi_instance": true,
+  "builtin": false,
+  "icon": "text-to-speech",
+  "requirements": []
+}
