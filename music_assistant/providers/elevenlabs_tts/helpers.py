@@ -136,7 +136,11 @@ def build_speech_payload(
     if language and "multilingual_v2" not in model:
         code = language.replace("_", "-").partition("-")[0].lower()
         payload["language_code"] = LANGUAGE_ALIASES.get(code, code)
-    if voice_settings := _parse_voice_settings(options or {}):
+    voice_settings = _parse_voice_settings(options or {})
+    if "stability" in voice_settings and model.startswith("eleven_v3"):
+        # this model refuses any other value than 0, 0.5 and 1
+        voice_settings["stability"] = round(voice_settings["stability"] * 2) / 2
+    if voice_settings:
         payload["voice_settings"] = voice_settings
     return payload
 

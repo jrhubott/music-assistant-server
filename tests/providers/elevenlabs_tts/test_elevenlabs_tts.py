@@ -25,7 +25,10 @@ from music_assistant.providers.elevenlabs_tts import SUPPORTED_FEATURES, ElevenL
 from music_assistant.providers.elevenlabs_tts.constants import (
     CACHE_MAX_AGE,
     CONF_API_KEY,
+    CONF_CUSTOM_STYLE,
     CONF_MODEL,
+    CONF_SPEED,
+    CONF_STABILITY,
     CONF_VOICES,
     DEFAULT_MODEL,
 )
@@ -120,7 +123,7 @@ async def http_session() -> AsyncGenerator[ClientSession]:
 
 
 def create_provider(
-    http_session: ClientSession, cache_path: Path, **config_values: str | list[str]
+    http_session: ClientSession, cache_path: Path, **config_values: str | int | list[str]
 ) -> ElevenLabsTTSProvider:
     """Construct a provider with a stubbed mass, manifest and config."""
     mass = MagicMock()
@@ -167,14 +170,14 @@ async def test_init_fails_on_a_refused_key(http_session: ClientSession, tmp_path
 
 async def test_model_options(provider: ElevenLabsTTSProvider) -> None:
     """Only the speech models are offered, next to the default one."""
-    entry, _ = await provider.get_config_entries()
+    entry, *_ = await provider.get_config_entries()
     assert [option.value for option in entry.options] == [DEFAULT_MODEL, "eleven_v4"]
 
 
 async def test_model_options_before_init(http_session: ClientSession, tmp_path: Path) -> None:
     """The stored model is a valid choice when the entries are resolved ahead of the init."""
     prov = create_provider(http_session, tmp_path, **{CONF_MODEL: "eleven_v3"})
-    entry, _ = await prov.get_config_entries()
+    entry, *_ = await prov.get_config_entries()
     assert [option.value for option in entry.options] == [DEFAULT_MODEL, "eleven_v3"]
 
 
@@ -185,7 +188,7 @@ async def test_model_options_without_a_listing(
     api.models_status = 403
     prov = create_provider(http_session, tmp_path, **{CONF_MODEL: "eleven_v3"})
     await prov.handle_async_init()
-    entry, _ = await prov.get_config_entries()
+    entry, *_ = await prov.get_config_entries()
     assert [option.value for option in entry.options] == [DEFAULT_MODEL, "eleven_v3"]
 
 
@@ -208,10 +211,10 @@ async def test_voice_options(
 ) -> None:
     """Every voice can be picked, and an earlier pick stays valid before and after the init."""
     prov = create_provider(http_session, tmp_path, **{CONF_VOICES: ["v2", "gone"]})
-    _, entry = await prov.get_config_entries()
+    _, entry, *_ = await prov.get_config_entries()
     assert [option.value for option in entry.options] == ["v2", "gone"]
     await prov.handle_async_init()
-    _, entry = await prov.get_config_entries()
+    _, entry, *_ = await prov.get_config_entries()
     assert [(option.value, option.title) for option in entry.options] == [
         ("v1", "adam"),
         ("v2", "Zoe"),
@@ -320,6 +323,51 @@ def test_payload_voice_settings() -> None:
     assert "voice_settings" not in build_speech_payload("hi", "eleven_v4", None, {"voice": "x"})
     with pytest.raises(InvalidDataError, match="speed"):
         build_speech_payload("hi", "eleven_v4", None, {"speed": "fast"})
+
+
+def test_payload_rounds_the_stability_of_v3() -> None:
+    """Eleven v3 refuses a stability between its three steps, other models take any."""
+    options = {"stability": 0.7}
+    assert build_speech_payload("Hi", "eleven_v3", None, options)["voice_settings"] == {
+        "stability": 0.5
+    }
+    assert build_speech_payload("Hi", "eleven_v4", None, options)["voice_settings"] == options
+
+
+@pytest.mark.parametrize(
+    ("model", "expressive"),
+    [("eleven_v3", True), ("eleven_v4_turbo", True), (DEFAULT_MODEL, False)],
+)
+@pytest.mark.usefixtures("api")
+async def test_speech_cues(
+    http_session: ClientSession, tmp_path: Path, model: str, expressive: bool
+) -> None:
+    """Only the voices of an expressive model take delivery cues."""
+    prov = create_provider(http_session, tmp_path, **{CONF_MODEL: model})
+    await prov.handle_async_init()
+    assert all(bool(engine.speech_cues) is expressive for engine in await prov.get_tts_engines())
+
+
+async def test_voice_style_settings(
+    api: FakeElevenLabs, http_session: ClientSession, tmp_path: Path
+) -> None:
+    """The style of the settings applies once turned on, and yields to the caller's options."""
+    prov = create_provider(http_session, tmp_path, **{CONF_STABILITY: 30, CONF_SPEED: 110})
+    await prov.handle_async_init()
+    await prov.get_tts_message("Hi", engine_id="v1")
+    prov = create_provider(
+        http_session, tmp_path, **{CONF_CUSTOM_STYLE: 1, CONF_STABILITY: 30, CONF_SPEED: 110}
+    )
+    await prov.handle_async_init()
+    await prov.get_tts_message("Hi", engine_id="v1", options={"speed": "0.9"})
+    before, after = (payload for _, _, payload in api.speech_requests)
+    assert "voice_settings" not in before
+    assert after["voice_settings"] == {
+        "stability": 0.3,
+        "similarity_boost": 0.75,
+        "style": 0.0,
+        "speed": 0.9,
+    }
 
 
 async def test_setup_flow(api: FakeElevenLabs, http_session: ClientSession) -> None:

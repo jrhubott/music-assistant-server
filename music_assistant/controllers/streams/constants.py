@@ -386,6 +386,10 @@ VOICE_BED_MIN_REST: Final[float] = 1.0
 ATTR_VOICE_LEAD_IN: Final[str] = "voice_lead_in"
 # How many dB the music dips under it.
 ATTR_VOICE_DUCK_DB: Final[str] = "voice_duck_db"
+# How many seconds the track before it takes to fade out under it, absent for the default.
+ATTR_VOICE_FADE_OUT: Final[str] = "voice_fade_out"
+# How many seconds the track after it takes to rise under it, absent for the default.
+ATTR_VOICE_FADE_IN: Final[str] = "voice_fade_in"
 # True keeps the track before it playing under it until the track after it comes in.
 ATTR_VOICE_BED: Final[str] = "voice_bed"
 

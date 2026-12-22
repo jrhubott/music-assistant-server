@@ -143,8 +143,20 @@ def soft_limit_text(text: str, max_chars: int, tolerance_ratio: float = 0.15) ->
 
     last_space = candidate.rfind(" ")
     if last_space > 0:
-        return candidate[:last_space].rstrip()
-    return candidate
+        candidate = candidate[:last_space]
+    # a delivery cue that was cut off would be read out loud
+    return re.sub(r"\[[^\]]*$", "", candidate).rstrip()
+
+
+def strip_speech_cues(text: str) -> str:
+    """
+    Remove the delivery cues from a script, for a voice that would read them out loud.
+
+    Only lowercase words in square brackets are cues, so a title such as "[Live]" stays.
+
+    :param text: The script to speak.
+    """
+    return " ".join(re.sub(r"\[[a-z ]+\]", " ", text).split())
 
 
 def coerce_float(value: Any, default: float) -> float:

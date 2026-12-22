@@ -50,6 +50,7 @@ from .constants import (
 from .hosts import AIRadioHostsMixin
 from .media import AIRadioMediaMixin
 from .models import DJQueueState
+from .preview import AIRadioPreviewMixin
 from .queue_dj import AIRadioQueueDJMixin
 from .rendering import AIRadioRenderMixin
 from .runtime import AIRadioRuntimeMixin
@@ -75,6 +76,7 @@ class AIRadioProvider(
     AIRadioRuntimeMixin,
     AIRadioRenderMixin,
     AIRadioHostsMixin,
+    AIRadioPreviewMixin,
     AIRadioQueueDJMixin,
     AIRadioStorageMixin,
     AIRadioMediaMixin,
@@ -160,6 +162,7 @@ class AIRadioProvider(
             ("ai_radio/hosts/save", self.save_host),
             ("ai_radio/hosts/delete", self.delete_host),
             ("ai_radio/hosts/template", self.host_template),
+            ("ai_radio/hosts/preview", self.preview_host),
             ("ai_radio/hosts/presets/list", self.list_host_presets),
             ("ai_radio/engines/tts/list", self.list_tts_engines),
             ("ai_radio/queue_dj/set", self.set_queue_dj),
