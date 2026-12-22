@@ -106,6 +106,9 @@ from music_assistant.controllers.streams.audio_processing import (
     get_normalization_details,
 )
 from music_assistant.controllers.streams.constants import (
+    ATTR_VOICE_BED,
+    ATTR_VOICE_DUCK_DB,
+    ATTR_VOICE_LEAD_IN,
     CONF_ALLOW_CROSSFADE_SAME_ALBUM,
     DEFAULT_VOLUME_NORMALIZATION_MODE,
     HLS_RADIO_INPUT_BURST,
@@ -122,6 +125,9 @@ from music_assistant.controllers.streams.constants import (
     STREAM_SLOT_WAIT_TIMEOUT,
     STREAMDETAILS_HLS_START_SECONDS_KEY,
     UNPLAYABLE_TRACK_MATCH_TIMEOUT,
+    VOICE_BED_FADE,
+    VOICE_BED_MIN_REST,
+    VOICE_EASE_IN,
     VOICE_OVER_RAMP,
     BufferMode,
     get_standard_crossfade_duration,
@@ -140,6 +146,7 @@ from music_assistant.controllers.streams.radio import RadioStreams
 from music_assistant.controllers.streams.smart_fades import SmartFadesMixer
 from music_assistant.controllers.streams.smart_fades.fades import SmartFade, StandardCrossFade
 from music_assistant.controllers.streams.smart_fades.helpers import SMART_CROSSFADE_DURATION
+from music_assistant.controllers.streams.smart_fades.models import VoiceOverStyle
 from music_assistant.controllers.streams.source_length import (
     apply_measured_duration,
     confirmed_source_length,
@@ -521,6 +528,54 @@ def tail_crossfade_mode(queue_mode: CrossfadeMode, queue_item: QueueItem) -> Cro
     if queue_item.media_type != MediaType.TRACK:
         return CrossfadeMode.DISABLED
     return queue_mode
+
+
+def voice_lead_in_limit(
+    queue_item: QueueItem, next_item: QueueItem, standard_crossfade_duration: float
+) -> float | None:
+    """
+    Return how many seconds a spoken item may start over the end of the track before it.
+
+    That is never longer than the crossfade, unless the track stays under the whole voice.
+    None when the next item does not do so.
+
+    :param queue_item: The queue item that ends.
+    :param next_item: The item that follows it.
+    :param standard_crossfade_duration: The configured standard crossfade duration.
+    """
+    if (
+        (wanted := next_item.extra_attributes.get(ATTR_VOICE_LEAD_IN)) is None
+        or queue_item.media_type != MediaType.TRACK
+        or next_item.media_type != MediaType.SOUND_EFFECT
+    ):
+        return None
+    if keeps_voice_bed(next_item):
+        return SMART_CROSSFADE_DURATION
+    return min(float(wanted) or standard_crossfade_duration, standard_crossfade_duration)
+
+
+def keeps_voice_bed(queue_item: QueueItem) -> bool:
+    """
+    Return whether the track before a spoken item stays under it until the next track.
+
+    :param queue_item: The spoken item.
+    """
+    return queue_item.extra_attributes.get(ATTR_VOICE_BED) is True
+
+
+def voice_over_style(queue_item: QueueItem) -> VoiceOverStyle:
+    """
+    Return how the music behaves under the voice of a spoken queue item.
+
+    :param queue_item: The spoken item.
+    """
+    if (duck_db := queue_item.extra_attributes.get(ATTR_VOICE_DUCK_DB)) is None:
+        return VoiceOverStyle()
+    return VoiceOverStyle(
+        duck_depth=1 - 10 ** (-float(duck_db) / 20),
+        ease_in_seconds=VOICE_EASE_IN,
+        fade_out_seconds=VOICE_BED_FADE if keeps_voice_bed(queue_item) else None,
+    )
 
 
 def applied_crossfade_mode(smart_fade: SmartFade, requested_mode: CrossfadeMode) -> CrossfadeMode:
@@ -2230,7 +2285,11 @@ class StreamsAudio:
                     source_buffer = queue_item.streamdetails.buffer
                 tail_window.extend(chunk)
                 del chunk
-                hold_target = tail_hold_target(queue_item, crossfade_buffer_size, frame_size)
+                hold_target = tail_hold_target(
+                    queue_item,
+                    self._voice_bed_tail_size(queue_item, crossfade_buffer_size, pcm_format),
+                    frame_size,
+                )
                 if len(tail_window) <= hold_target:
                     await asyncio.sleep(0)
                     continue
@@ -2299,6 +2358,7 @@ class StreamsAudio:
 
         crossfade_allowed = False
         transition_mode = CrossfadeMode.DISABLED
+        voice_lead_in: float | None = None
         fade_in_buffer_duration = 0.0
         fade_in_playback_speed = 1.0
         # a fade needs enough of the outgoing track to overlap with; a holdback that
@@ -2361,12 +2421,17 @@ class StreamsAudio:
                             played_out += len(pcm_slice)
                             bytes_written += len(pcm_slice)
                     del tail_window[:played_out]
+                    voice_lead_in = voice_lead_in_limit(
+                        queue_item, next_queue_item, standard_crossfade_duration
+                    )
                     transition_mode, fade_in_buffer_duration = self._select_buffered_crossfade(
                         next_queue_item.streamdetails,
-                        crossfade_mode,
+                        crossfade_mode if voice_lead_in is None else CrossfadeMode.VOICE_OVER,
                         standard_crossfade_duration,
                         fade_out_seconds=len(tail_window) / pcm_format.pcm_sample_size,
                         playback_speed=fade_in_playback_speed,
+                        voice_lead_in=voice_lead_in,
+                        voice_bed=keeps_voice_bed(next_queue_item),
                     )
                     crossfade_allowed = transition_mode != CrossfadeMode.DISABLED
             if not crossfade_allowed:
@@ -2395,6 +2460,9 @@ class StreamsAudio:
                         mode=transition_mode,
                         fade_out_data=fade_out_data,
                         fade_in_bytes_len=fade_in_buffer_size,
+                        voice_style=voice_over_style(
+                            queue_item if voice_lead_in is None else next_queue_item
+                        ),
                     )
                     applied_mode = applied_crossfade_mode(smart_fade, transition_mode)
                     crossfade_timing = smart_fade.timing_info
@@ -2794,6 +2862,15 @@ class StreamsAudio:
                             if queue_track.queue_item_id == declared.next_queue_item_id
                             else CrossfadeMode.DISABLED
                         )
+                    voice_lead_in = (
+                        voice_lead_in_limit(
+                            last_queue_track, queue_track, standard_crossfade_duration
+                        )
+                        if last_queue_track is not None
+                        else None
+                    )
+                    if voice_lead_in is not None:
+                        requested_mode = CrossfadeMode.VOICE_OVER
                     if requested_mode == CrossfadeMode.VOICE_OVER or (
                         crossfade_buffer_size > 0 and requested_mode != CrossfadeMode.DISABLED
                     ):
@@ -2826,6 +2903,8 @@ class StreamsAudio:
                             standard_crossfade_duration,
                             fade_out_seconds=len(last_fadeout_part) / pcm_sample_size,
                             playback_speed=track_playback_speed,
+                            voice_lead_in=voice_lead_in,
+                            voice_bed=keeps_voice_bed(queue_track),
                         )
                     if transition_mode == CrossfadeMode.DISABLED:
                         # nothing to fade into: flush the held-back tail of the previous track
@@ -2854,6 +2933,11 @@ class StreamsAudio:
                             mode=transition_mode,
                             fade_out_data=last_fadeout_part,
                             fade_in_bytes_len=incoming_crossfade_size,
+                            voice_style=voice_over_style(
+                                queue_track
+                                if voice_lead_in is not None or last_queue_track is None
+                                else last_queue_track
+                            ),
                         )
                         build_seconds = asyncio.get_event_loop().time() - build_started
                         timing_info = crossfade_smart_fade.timing_info
@@ -2957,8 +3041,11 @@ class StreamsAudio:
                         # arrived before the mix starts
                         crossfade_buffer.extend(chunk)
                         del chunk
+                        held_tail_size = self._voice_bed_tail_size(
+                            queue_track, crossfade_buffer_size, pcm_format
+                        )
                         hold_target = (
-                            tail_hold_target(queue_track, crossfade_buffer_size, frame_size)
+                            tail_hold_target(queue_track, held_tail_size, frame_size)
                             if holding_back
                             else 0
                         )
@@ -3202,11 +3289,14 @@ class StreamsAudio:
                     crossfade_mode=item_crossfade_mode,
                     flow_mode=True,
                 ):
-                    last_fadeout_part = bytes(crossfade_buffer[-crossfade_buffer_size:])
+                    held_tail_size = self._voice_bed_tail_size(
+                        queue_track, crossfade_buffer_size, pcm_format
+                    )
+                    last_fadeout_part = bytes(crossfade_buffer[-held_tail_size:])
                     last_streamdetails = queue_track.streamdetails
                     last_queue_track = queue_track
                     last_play_log_entry = play_log_entry
-                    remaining_bytes = bytes(crossfade_buffer[:-crossfade_buffer_size])
+                    remaining_bytes = bytes(crossfade_buffer[:-held_tail_size])
                     if remaining_bytes:
                         for pcm_slice in iter_pcm_slices(remaining_bytes, pcm_format, 1000):
                             yield pcm_slice
@@ -3419,7 +3509,9 @@ class StreamsAudio:
             # there is no next item!
             return False
         # check if next item is a track
-        if next_item.media_type != MediaType.TRACK:
+        if next_item.media_type != MediaType.TRACK and (
+            voice_lead_in_limit(queue_item, next_item, MIN_VOICE_OVER_DURATION) is None
+        ):
             self.logger.debug("Skipping crossfade: next item is not a track")
             return False
         allow_same_album = self.mass.config.get_raw_core_config_value(
@@ -5134,6 +5226,36 @@ class StreamsAudio:
             and compare_item_ids(queue_item.media_item.album, next_item.media_item.album)
         )
 
+    def _voice_bed_tail_size(
+        self, queue_item: QueueItem, held_size: int, pcm_format: AudioFormat
+    ) -> int:
+        """
+        Return the held tail size in bytes, longer when the track stays under the next voice.
+
+        Read again for every chunk, as the voice can be queued while the track streams.
+
+        :param queue_item: The item being streamed.
+        :param held_size: The tail size the fade out of the item asks for.
+        :param pcm_format: The PCM format of the tail.
+        """
+        streamdetails = queue_item.streamdetails
+        if not held_size or streamdetails is None:
+            return held_size
+        next_item = self.mass.player_queues.get_next_item(
+            queue_item.queue_id, queue_item.queue_item_id
+        )
+        if (
+            next_item is None
+            or not keeps_voice_bed(next_item)
+            or queue_item.media_type != MediaType.TRACK
+            or streamdetails.tail_overlap is not None
+        ):
+            return held_size
+        bed: float = SMART_CROSSFADE_DURATION
+        if streamdetails.duration:
+            bed = min(bed, streamdetails.duration / 2)
+        return max(held_size, frame_aligned_pcm_size(bed, pcm_format))
+
     def _select_buffered_crossfade(
         self,
         streamdetails: StreamDetails,
@@ -5141,6 +5263,8 @@ class StreamsAudio:
         standard_crossfade_duration: int,
         fade_out_seconds: float,
         playback_speed: float = 1.0,
+        voice_lead_in: float | None = None,
+        voice_bed: bool = False,
     ) -> tuple[CrossfadeMode, float]:
         """
         Select the crossfade this boundary can carry.
@@ -5155,6 +5279,9 @@ class StreamsAudio:
         :param standard_crossfade_duration: Configured standard overlap in seconds.
         :param fade_out_seconds: Held-back outgoing tail in seconds.
         :param playback_speed: Incoming track playback-speed multiplier.
+        :param voice_lead_in: Longest overlap in seconds when the incoming item is a voice
+            that starts over the outgoing track, None for any other boundary.
+        :param voice_bed: The outgoing track stays under that voice until the next track.
         :return: Effective mode and fade-in duration in seconds; for a voice over the
             fade-in also covers the ramp back to full level after the window.
         """
@@ -5184,12 +5311,21 @@ class StreamsAudio:
         if audio_buffer.eof:
             # the source is done, so what is resident is all there will ever be
             window = min(window, audio_buffer.duration_available / playback_speed)
-        if streamdetails.duration:
+        voice_bed = voice_bed and voice_lead_in is not None
+        if streamdetails.duration and not voice_bed:
             # a short incoming track cannot supply a long overlap, and blending into
             # more than half of it would leave the listener no clean part of it. The
             # window is stream time, the track's remaining audio is media time.
             remaining_media = max(0.0, streamdetails.duration - streamdetails.seek_position)
             window = min(window, remaining_media / playback_speed / 2)
+        if voice_lead_in is not None:
+            # the end of the voice that plays over the next track stays out of this mix;
+            # a voice of unknown length leaves nothing to size the overlap with
+            tail_overlap = streamdetails.tail_overlap.duration if streamdetails.tail_overlap else 0
+            if voice_bed:
+                # the voice item keeps some audio of its own to stream
+                tail_overlap = max(tail_overlap, VOICE_BED_MIN_REST)
+            window = min(window, voice_lead_in, (streamdetails.duration or 0) - tail_overlap)
         if window < (MIN_VOICE_OVER_DURATION if voice_over else MIN_CROSSFADE_DURATION):
             self.logger.debug(
                 "Not fading into %s: a %.1f second window is too short", streamdetails.uri, window
@@ -5201,7 +5337,7 @@ class StreamsAudio:
             crossfade_mode.value,
             streamdetails.uri,
         )
-        if voice_over:
+        if voice_over and voice_lead_in is None:
             return crossfade_mode, window + VOICE_OVER_RAMP
         return crossfade_mode, window
 

@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from music_assistant_models.enums import (
     ContentType,
+    CrossfadeMode,
     MediaType,
     PlaybackState,
     StreamType,
@@ -44,6 +45,7 @@ from music_assistant.constants import (
     CONF_VOLUME_NORMALIZATION_TRACKS,
     PlaybackMethod,
 )
+from music_assistant.controllers.streams.constants import ATTR_VOICE_LEAD_IN
 from music_assistant.helpers.tags import AudioTags
 from music_assistant.helpers.tts import TTSLanguageNotSupportedError
 from music_assistant.models.player_protocol import PlayerProtocol
@@ -120,6 +122,9 @@ class DummyRenderer(ProviderEventRecorder, AIRadioRenderMixin):
 
     def _configured_now(self) -> Any:
         return __import__("datetime").datetime(2026, 7, 30, 18, 30)
+
+    def _apply_voice_blend(self, queue_item: QueueItem) -> None:
+        """Leave the blend attributes as the test set them."""
 
     def _pause_queue_dj(self, queue_id: str, failed_item_id: str) -> None:
         """Record the queue whose DJ would pause instead of pausing it."""
@@ -1423,6 +1428,18 @@ async def test_a_clip_above_the_wanted_level_is_trimmed_back_down() -> None:
     assert streamdetails.data.gain_db == pytest.approx(-3.0)
 
 
+async def test_the_voice_can_be_set_below_the_music() -> None:
+    """A negative voice volume airs the clip quieter than the level of the music."""
+    renderer = DummyRenderer()
+    renderer.measured_loudness = -14.0
+    _attach_queue(renderer, [_clip_item("sess_001")])
+    _attach_normalization(renderer, target=-14, boost=-6)
+
+    streamdetails = await renderer.get_stream_details("sess_001", MediaType.SOUND_EFFECT)
+
+    assert streamdetails.data.gain_db == pytest.approx(-6.0)
+
+
 async def test_the_levelled_clip_does_not_hand_out_the_shared_pcm_format() -> None:
     """Core writes what ffmpeg reports onto this format, so it may not be the shared one."""
     renderer = DummyRenderer()
@@ -2355,3 +2372,60 @@ async def test_the_timestamp_counts_real_seconds_across_a_clock_change(
     await asyncio.gather(*started.values())
 
     assert expected in renderer.llm_prompts[0]
+
+
+def _blending_clip_item(seconds: int) -> QueueItem:
+    """Build a pending clip that blends with the tracks around it."""
+    item = _clip_item("sess_001")
+    item.extra_attributes[ATTR_VOICE_LEAD_IN] = seconds
+    return item
+
+
+@pytest.mark.parametrize(
+    ("onset", "clip_seconds", "opens_queue", "seconds", "crossfade_mode", "expected"),
+    [
+        (30.0, 12, False, 0, CrossfadeMode.STANDARD_CROSSFADE, 6.0),
+        (30.0, 30, False, 0, CrossfadeMode.STANDARD_CROSSFADE, 10),
+        (30.0, 30, False, 4, CrossfadeMode.STANDARD_CROSSFADE, 4.0),
+        (30.0, 11, True, 0, CrossfadeMode.STANDARD_CROSSFADE, 10),
+        (5.4, 30, False, 0, CrossfadeMode.STANDARD_CROSSFADE, 5.0),
+        (None, 30, False, 0, CrossfadeMode.STANDARD_CROSSFADE, 3.0),
+        (1.0, 30, False, 0, CrossfadeMode.STANDARD_CROSSFADE, None),
+        (30.0, 12, False, 0, CrossfadeMode.DISABLED, None),
+    ],
+    ids=[
+        "half goes to the song before",
+        "as long as the crossfade",
+        "as long as configured",
+        "the opening has no song before",
+        "stops before the vocal",
+        "unknown intro",
+        "vocal from the start",
+        "crossfade off",
+    ],
+)
+async def test_a_blending_clip_carries_over_the_next_track(
+    onset: float | None,
+    clip_seconds: int,
+    opens_queue: bool,
+    seconds: int,
+    crossfade_mode: CrossfadeMode,
+    expected: float | None,
+) -> None:
+    """The blend follows the crossfade and never reaches a known vocal."""
+    renderer = DummyRenderer()
+    harness = cast("Any", renderer)
+    harness._probe_duration = AsyncMock(return_value=clip_seconds)
+    clip = _blending_clip_item(seconds)
+    _attach_queue(renderer, [clip] if opens_queue else [_track_item("previous"), clip])
+    _attach_post(renderer, _track_item(), analysis_onset=onset)
+    harness.mass.streams.get_crossfade_mode = lambda _queue: crossfade_mode
+    harness.mass.config.get_raw_core_config_value = lambda *_args, **_kwargs: 10
+    harness.config = SimpleNamespace(get_value=lambda _key: 3)
+
+    streamdetails = await renderer.get_stream_details("sess_001", MediaType.SOUND_EFFECT)
+
+    overlap = streamdetails.tail_overlap
+    assert (overlap.duration if overlap else None) == (
+        None if expected is None else pytest.approx(expected)
+    )

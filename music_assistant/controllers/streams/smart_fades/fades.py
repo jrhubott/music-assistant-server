@@ -12,10 +12,11 @@ from contextlib import aclosing, suppress
 from typing import TYPE_CHECKING
 
 from music_assistant.constants import VERBOSE_LOG_LEVEL
-from music_assistant.controllers.streams.constants import VOICE_OVER_RAMP
+from music_assistant.controllers.streams.constants import VOICE_LEAD_IN_DIP, VOICE_OVER_RAMP
 from music_assistant.controllers.streams.smart_fades.filters import (
     Filter,
     StreamingCrossfadeFilter,
+    VoiceLeadInFilter,
     VoiceOverMixFilter,
 )
 from music_assistant.controllers.streams.smart_fades.helpers import SMART_CROSSFADE_DURATION
@@ -23,6 +24,7 @@ from music_assistant.controllers.streams.smart_fades.models import (
     CrossfadeTimingInfo,
     SmartFadeNotApplicable,
     TransitionPlan,
+    VoiceOverStyle,
 )
 from music_assistant.controllers.streams.smart_fades.planner import SmartCrossFadePlanner
 from music_assistant.controllers.streams.smart_fades.renderer import TransitionRenderer
@@ -41,6 +43,7 @@ __all__ = [
     "SmartFade",
     "SmartFadeNotApplicable",
     "StandardCrossFade",
+    "VoiceLeadInFade",
     "VoiceOverFade",
 ]
 
@@ -520,9 +523,15 @@ class VoiceOverFade(SmartFade):
     returning to full level over ``VOICE_OVER_RAMP`` seconds once it has ended.
     """
 
-    def __init__(self, logger: logging.Logger) -> None:
-        """Initialize VoiceOverFade."""
+    def __init__(self, logger: logging.Logger, style: VoiceOverStyle | None = None) -> None:
+        """
+        Initialize VoiceOverFade.
+
+        :param logger: Logger for debug output.
+        :param style: How the music behaves under the voice.
+        """
         super().__init__(logger)
+        self.style = style or VoiceOverStyle()
         self.overlap_size: int = 0
         self.blend_in_size: int = 0
 
@@ -553,6 +562,8 @@ class VoiceOverFade(SmartFade):
                 logger=self.logger,
                 overlap_seconds=overlap,
                 ramp_seconds=ramp_size / pcm_format.pcm_sample_size,
+                duck_depth=self.style.duck_depth,
+                ease_in_seconds=min(self.style.ease_in_seconds, overlap / 2),
             ),
         ]
 
@@ -619,3 +630,90 @@ class VoiceOverFade(SmartFade):
         async for remaining_chunk in fade_in_part:
             for pcm_slice in iter_pcm_slices(remaining_chunk, pcm_format, 1000):
                 yield pcm_slice
+
+
+class VoiceLeadInFade(SmartFade):
+    """
+    Start a spoken item over the end of the outgoing track, which fades out under it.
+
+    The way a radio DJ comes in: the track dips just before the first word and is gone by
+    the time the overlap ends, so the rest of the voice plays on without it.
+    """
+
+    def __init__(
+        self,
+        logger: logging.Logger,
+        style: VoiceOverStyle | None = None,
+        trailing_silence_bytes: int = 0,
+    ) -> None:
+        """
+        Initialize VoiceLeadInFade.
+
+        :param logger: Logger for debug output.
+        :param style: How the music behaves under the voice.
+        :param trailing_silence_bytes: Trailing silence in the outgoing tail that
+            ``apply()`` slices off, so the voice overlaps music.
+        """
+        super().__init__(logger)
+        self.style = style or VoiceOverStyle()
+        self.trailing_silence_bytes = trailing_silence_bytes
+        self.overlap_size: int = 0
+        self.dip_size: int = 0
+
+    def build(
+        self,
+        fade_out_bytes_len: int,
+        fade_in_bytes_len: int,
+        pcm_format: AudioFormat,
+    ) -> None:
+        """Build the lead-in filter chain and assign ``self.timing_info``."""
+        sample_size = pcm_format.pcm_sample_size
+        frame_size = (pcm_format.bit_depth // 8) * pcm_format.channels
+        self.overlap_size = min(fade_out_bytes_len, fade_in_bytes_len) // frame_size * frame_size
+        # the dip comes out of the part of the tail that plays before the voice
+        self.dip_size = (
+            min(int(sample_size * VOICE_LEAD_IN_DIP), fade_out_bytes_len - self.overlap_size)
+            // frame_size
+            * frame_size
+        )
+        overlap = self.overlap_size / sample_size
+        self.timing_info = CrossfadeTimingInfo(
+            pre_crossfade_duration=(fade_out_bytes_len - self.overlap_size) / sample_size,
+            crossfade_duration=overlap,
+            fadein_trimmed_duration=0.0,
+            post_crossfade_duration=(fade_in_bytes_len - self.overlap_size) / sample_size,
+        )
+        self.filters = [
+            VoiceLeadInFilter(
+                logger=self.logger,
+                dip_samples=self.dip_size // frame_size,
+                dip_seconds=self.dip_size / sample_size,
+                overlap_seconds=overlap,
+                duck_depth=self.style.duck_depth,
+                fade_seconds=self.style.fade_out_seconds,
+            ),
+        ]
+
+    async def apply(
+        self,
+        fade_out_part: bytes,
+        fade_in_part: bytes | AsyncGenerator[bytes],
+        pcm_format: AudioFormat,
+    ) -> AsyncGenerator[bytes]:
+        """
+        Apply the lead-in, yielding PCM audio chunks.
+
+        The tail before the dip plays untouched while the voice may still be arriving. What
+        the voice brings beyond the overlap plays on after it.
+        """
+        if not self.filters:
+            raise RuntimeError("SmartFade not built — call Mixer.build() first")
+        fade_out_part = fade_out_part[: len(fade_out_part) - self.trailing_silence_bytes]
+        split = len(fade_out_part) - self.overlap_size - self.dip_size
+        for pcm_slice in iter_pcm_slices(fade_out_part[:split], pcm_format, 1000):
+            yield pcm_slice
+        # aclosing so the mixer ffmpeg tears down here, not from a GC finalizer, when the
+        # consumer aborts mid-blend
+        async with aclosing(super().apply(fade_out_part[split:], fade_in_part, pcm_format)) as mix:
+            async for chunk in mix:
+                yield chunk

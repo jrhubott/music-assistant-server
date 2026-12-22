@@ -22,6 +22,7 @@ from .constants import (
     ATTR_SECTION_IDS,
     ATTR_SESSION_ID,
     ATTR_SLOT_WHEN,
+    CONF_VOICE_BLEND,
     DJ_PLAN_AHEAD_TRACKS,
     EVENT_QUEUE_DJ_UPDATED,
     FALLBACK_TRACK_SECONDS,
@@ -131,7 +132,7 @@ class AIRadioQueueDJMixin:
         if host_id not in self._hosts:
             return
         self.mass.streams.set_boundary_mix_required(
-            queue_id, self.instance_id, self._host_posts(host_id)
+            queue_id, self.instance_id, self._host_blends(host_id)
         )
         state = self._arm_dj_state(queue_id, host_id, station_id)
         self._armed_show_queues[queue_id] = station_id
@@ -177,7 +178,7 @@ class AIRadioQueueDJMixin:
                         armed.show_last_track_id = previous.show_last_track_id
                         if armed.station_id:
                             self.mass.streams.set_boundary_mix_required(
-                                queue_id, self.instance_id, self._host_posts(host_id)
+                                queue_id, self.instance_id, self._host_blends(host_id)
                             )
                 await self._write_queue_dj()
             # stale clips carry the old host's persona, so they must go before a replan
@@ -291,7 +292,7 @@ class AIRadioQueueDJMixin:
                 "Not arming the DJ for show %s: host %s no longer exists", station_id, host_id
             )
             return
-        if self._host_posts(host_id):
+        if self._host_blends(host_id):
             # the show's breaks carry over the next track: the flow stream of the play start
             # this arm precedes blends its items for them, and a player that does not mix one
             # track into the next plays the show without them
@@ -943,6 +944,10 @@ class AIRadioQueueDJMixin:
             bool(self._sections.get(str(section_id), {}).get("allow_post", False))
             for section_id in host.get("section_ids", [])
         )
+
+    def _host_blends(self, host_id: str) -> bool:
+        """Return whether breaks of the host may play over the tracks around them."""
+        return bool(self.config.get_value(CONF_VOICE_BLEND)) or self._host_posts(host_id)
 
     def _queue_show_station(self, queue_id: str) -> str | None:
         """Return the station id of the show in the queue's sources, if any."""
