@@ -20,6 +20,7 @@
         "feature/ai-radio-voice-blend",
         "feature/party-guest-wifi",
         "feature/elevenlabs-tts",
+        "feature/ai-radio-dj-tools",
         "feature/provider-account-names"
       ],
       "rebase_features": [],
