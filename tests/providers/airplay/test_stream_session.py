@@ -1081,6 +1081,30 @@ def test_warm_anchor_clears_the_receivers_queued_audio(
     assert anchor == 100_000 + expected_requirement_ms + AIRPLAY_SPLICE_LEAD_MARGIN_MS
 
 
+def test_warm_anchor_leaves_a_member_its_lead_after_its_sync_adjust() -> None:
+    """
+    A warm re-anchor leaves a member with a sync_adjust the full lead on its own instant.
+
+    A member is commanded at the anchor minus its sync_adjust. A member that reports
+    no warm lead (an AirPlay 1 receiver) still needs the group lead on that instant,
+    or it misses it and every warm start pays a corrective round.
+    """
+    session = _make_session(0, 0)
+    first: Any = session.sync_clients[0]
+    first.sync_offset_ms = -300
+    second = MagicMock(protocol_id="second", protocol=StreamingProtocol.AIRPLAY2)
+    second.stream = _stream_defaults(MagicMock(running=True, connected=True))
+    second.sync_offset_ms = 0
+    session.sync_clients.append(second)
+
+    with patch(
+        "music_assistant.providers.airplay.stream_session.cli_clock_time", return_value=100.0
+    ):
+        anchor = session._anchor_start_unix_ms(warm=True)
+
+    assert anchor == 100_000 + AIRPLAY_GROUP_START_LEAD_MS + 300
+
+
 def test_warm_anchor_clears_the_head_every_flushed_member_froze() -> None:
     """
     A warm re-anchor lands beyond the frozen head the flushed members reported.
@@ -1157,13 +1181,6 @@ async def test_start_player_ffmpeg_keeps_no_write_buffer_on_the_member_stdin() -
     stream = _stream_defaults(MagicMock())
     stream.pcm_format = session.pcm_format
     stream._cli_proc = MagicMock()
-    ffmpeg_stdin = MagicMock()
-    new_ffmpeg = MagicMock(proc=None)
-
-    async def start() -> None:
-        new_ffmpeg.proc = MagicMock(stdin=ffmpeg_stdin)
-
-    new_ffmpeg.start = AsyncMock(side_effect=start)
 
     with (
         patch(
@@ -1174,12 +1191,14 @@ async def test_start_player_ffmpeg_keeps_no_write_buffer_on_the_member_stdin() -
             "music_assistant.providers.airplay.stream_session.get_media_session_id",
             return_value="session-id",
         ),
-        patch("music_assistant.providers.airplay.stream_session.FFMpeg", return_value=new_ffmpeg),
+        patch(
+            "music_assistant.providers.airplay.stream_session.FFMpeg",
+            return_value=MagicMock(start=AsyncMock()),
+        ) as ffmpeg_factory,
     ):
         await session._start_player_ffmpeg(player, MagicMock(), stream)
 
-    # set on the stdin of the process the start spawned
-    ffmpeg_stdin.transport.set_write_buffer_limits.assert_called_once_with(high=0)
+    assert ffmpeg_factory.call_args.kwargs["buffer_stdin"] is False
 
 
 @pytest.mark.asyncio
