@@ -36,6 +36,7 @@ DEFAULT_PARTY_EFFECT: Final[str] = "auto"
 
 # The style of a song that has not been analyzed yet.
 _UNKNOWN_STYLE: Final[str] = "groove"
+_UNKNOWN_AWESOME_STYLE: Final[str] = "club"
 _TIERS: Final[tuple[frozenset[str], ...]] = (
     frozenset({"double_tap", "white_ring"}),
     frozenset({"double_tap", "white_ring", "backbeat"}),
@@ -77,6 +78,7 @@ class Show:
     effects: frozenset[str]
     # index into PARTY_WHITE_AMOUNTS
     amount: int
+    # one of PARTY_STROBES, or "big_drops"
     strobes: str
     # beats of darkness before a drop, 0 keeps the original dip
     blackout_beats: int
@@ -90,11 +92,42 @@ class Show:
     colors: int | None
     # carry the lights from one song into the next
     handoff: bool
+    # let a song without other white swell to white once, on its biggest drop
+    swell: bool = False
 
     @property
     def soft(self) -> bool:
         """Return whether the song gets no white at all by itself."""
         return self.style == "chill" and self.use_song_map
+
+
+def _awesome_show(
+    style: str, *, effects: frozenset[str], strobes: str, blackouts: str, restrained: bool = True
+) -> Show:
+    """Return a show that pushes a style as far as its songs can take."""
+    return Show(
+        style=style,
+        effects=effects,
+        amount=len(PARTY_WHITE_AMOUNTS) - 1,
+        strobes=strobes,
+        blackout_beats=_BLACKOUT_BEATS[blackouts],
+        slam=style != "chill",
+        use_song_map=True,
+        restrained=restrained,
+        colors=2,
+        handoff=True,
+        swell=style == "chill",
+    )
+
+
+_AWESOME_SHOWS: Final[dict[str, Show]] = {
+    "chill": _awesome_show("chill", effects=frozenset(), strobes="off", blackouts="off"),
+    "groove": _awesome_show("groove", effects=_TIERS[2], strobes="big_drops", blackouts="short"),
+    "club": _awesome_show("club", effects=_TIERS[4], strobes="drops", blackouts="long"),
+    "rave": _awesome_show(
+        "rave", effects=_TIERS[4], strobes="peaks", blackouts="long", restrained=False
+    ),
+}
 
 
 def resolve_show(settings: ShowSettings, song_style: str | None) -> Show:
@@ -104,20 +137,10 @@ def resolve_show(settings: ShowSettings, song_style: str | None) -> Show:
     :param settings: What the user asked for.
     :param song_style: The style the song analysis suggests, None while it is unknown.
     """
+    unknown = _UNKNOWN_AWESOME_STYLE if settings.awesome else _UNKNOWN_STYLE
+    style = settings.style if settings.style != "auto" else song_style or unknown
     if settings.awesome:
-        return Show(
-            style="rave",
-            effects=frozenset(PARTY_EFFECTS),
-            amount=len(PARTY_WHITE_AMOUNTS) - 1,
-            strobes="peaks",
-            blackout_beats=_BLACKOUT_BEATS["long"],
-            slam=True,
-            use_song_map=True,
-            restrained=False,
-            colors=2,
-            handoff=True,
-        )
-    style = settings.style if settings.style != "auto" else song_style or _UNKNOWN_STYLE
+        return _AWESOME_SHOWS[style]
     classic = settings.intensity == "classic"
     colors = settings.colors
     if colors == "auto":

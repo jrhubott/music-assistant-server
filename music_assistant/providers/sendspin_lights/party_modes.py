@@ -149,6 +149,10 @@ _STROBE_ON_US: Final[int] = 120_000
 # Without the limit the strobe splits the beat down to what lamps can still follow.
 _FAST_STROBE_MIN_US: Final[int] = 110_000
 _STROBE_GAP_LEVEL: Final[float] = 0.12
+# White of a soft song's biggest drop: slowly up, then slowly back to the color.
+_SWELL_LEVEL: Final[float] = 0.8
+_SWELL_RISE_BEATS: Final[float] = 2.0
+_SWELL_FALL_BEATS: Final[float] = 6.0
 _BIG_DROP: Final[float] = 0.75
 _SMALL_DROP: Final[float] = 0.5
 _BIG_DROP_BEATS: Final[int] = 24
@@ -423,6 +427,7 @@ class PartyEngine:
         self._bar_origin = 0
         self._look_offset = 0
         self._drop_impact = 1.0
+        self._drop_is_biggest = False
         self._song: SongMap | None = None
         self._song_anchor_us = 0
         self._show = resolve_show(self._show_settings, None)
@@ -732,7 +737,7 @@ class PartyEngine:
         slam_us = min(_SLAM_MAX_US, self._interval_us // 2) if self._show.slam else 0
         flash = math.exp(-max(0, elapsed - slam_us) / _SLAM_FADE_US)
         if self._show.soft:
-            flash = 0.0
+            flash = self._swell(now_us)
         peak = _DARK_PEAK if "dark_gaps" in self._show.effects else self._profile.peak
         colors = [
             _lerp(_lift(color, peak), held, hold) for color in self._shockwave(now_us, palette)
@@ -742,6 +747,18 @@ class PartyEngine:
             hit = [_lerp(color, self._hit_white, flash) for color in colors]
             return self._add_white(now_us, hit)
         return self._strobe_colors(colors, lit=strobe)
+
+    def _swell(self, now_us: int) -> float:
+        """Return the white of the one swell a soft song can get, 0 outside it."""
+        if not self._show.swell or not self._drop_is_biggest:
+            return 0.0
+        beats = (now_us - self._drop_start_us) / self._interval_us
+        if beats < _SWELL_RISE_BEATS:
+            part = beats / _SWELL_RISE_BEATS
+        else:
+            part = 1.0 - (beats - _SWELL_RISE_BEATS) / _SWELL_FALL_BEATS
+        part = max(0.0, min(1.0, part))
+        return _SWELL_LEVEL * part * part * (3.0 - 2.0 * part)
 
     def _drop_strobe(self, now_us: int) -> bool | None:
         """Return whether the strobe of the running drop is lit, or None when it is over."""
@@ -757,6 +774,8 @@ class PartyEngine:
     def _drop_strobe_beats(self) -> int:
         """Return how many beats a drop strobes: none, or more the bigger the drop is."""
         if self._show.strobes == "off":
+            return 0
+        if self._show.strobes == "big_drops" and self._drop_impact < _BIG_DROP:
             return 0
         if self._show.restrained and self._drop_impact < _SMALL_DROP:
             return 2
@@ -930,7 +949,9 @@ class PartyEngine:
     def _is_white_now(self, now_us: int) -> bool:
         """Return whether a white hit or strobe is playing, which goes before the colors."""
         if self._section is _Section.DROP and (
-            now_us - self._drop_start_us < _SLAM_MAX_US or self._drop_strobe(now_us) is not None
+            now_us - self._drop_start_us < _SLAM_MAX_US
+            or self._drop_strobe(now_us) is not None
+            or self._swell(now_us) > 0.0
         ):
             return True
         if self._phrase_strobe(now_us) is not None:
@@ -1122,6 +1143,7 @@ class PartyEngine:
         self._build_start_us = build_us
         self._drop_at_us = self._song_anchor_us + int(drop.at_s * 1_000_000)
         self._drop_impact = drop.impact
+        self._drop_is_biggest = drop == song.biggest_drop
 
     def _plan_opening(self, now_us: int) -> None:
         """Schedule the hit that opens a new song, one bar ahead of its first loud bar."""

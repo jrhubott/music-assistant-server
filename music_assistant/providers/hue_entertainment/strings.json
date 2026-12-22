@@ -34,7 +34,7 @@
     },
     "party_awesome": {
       "label": "Awesome mode",
-      "description": "Everything at maximum, on every song: runs Party Auto with all effects, all strobes and full brightness, and overrides every other light setting except the light latency and the flash limit."
+      "description": "Gives every song the most it can take: runs Party Auto at full brightness and pushes the style of the song to its limit, from rich color with one white swell for Chill to every effect and strobe for Rave. Overrides every other light setting except the style, the light latency and the flash limit."
     },
     "brightness": {
       "label": "Brightness",
