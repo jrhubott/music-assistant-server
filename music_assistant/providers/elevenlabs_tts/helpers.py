@@ -23,6 +23,7 @@ from .constants import (
     MAX_VOICES_PAGES,
     OUTPUT_FORMAT,
     SPEECH_TIMEOUT_SECONDS,
+    V4_UNSUPPORTED_SETTINGS,
     VOICES_PAGE_SIZE,
 )
 
@@ -140,6 +141,9 @@ def build_speech_payload(
     if "stability" in voice_settings and model.startswith("eleven_v3"):
         # this model refuses any other value than 0, 0.5 and 1
         voice_settings["stability"] = round(voice_settings["stability"] * 2) / 2
+    if model.startswith("eleven_v4"):
+        for key in V4_UNSUPPORTED_SETTINGS:
+            voice_settings.pop(key, None)
     if voice_settings:
         payload["voice_settings"] = voice_settings
     return payload
