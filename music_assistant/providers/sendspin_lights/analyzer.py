@@ -104,16 +104,9 @@ _NEUTRAL_GRADIENT: list[tuple[float, float, float]] = [
     (0.90, 0.90, 0.92),  # soft grey
 ]
 
-# Party modes need real color, so monochrome covers use these instead of tinted whites.
-_PARTY_DEFAULT_PALETTE: list[tuple[float, float, float]] = [
-    (1.0, 0.0, 0.6),  # magenta
-    (0.0, 0.8, 1.0),  # cyan
-    (0.55, 0.0, 1.0),  # violet
-    (1.0, 0.55, 0.0),  # amber
-]
 _PARTY_MIN_SAT = 0.9
-# Hue offsets that turn a single-hue cover into a contrasting party palette.
-_PARTY_HUE_OFFSETS: tuple[float, ...] = (0.0, 0.5, 0.08, 0.58)
+# Hue offsets that turn a single-hue cover into a party palette that stays close to it.
+_PARTY_HUE_OFFSETS: tuple[float, ...] = (0.0, 0.08, -0.08)
 
 
 # A song can start past its own intro, which makes the overlap look longer than it is.
@@ -691,7 +684,8 @@ class AudioAnalyzer:
         if prior is not None and next_beat is not None and segment is not None and segment > 0:
             beat = BeatEvent(prior.timestamp_us, prior.is_downbeat, segment)
         vivid = self._vivid_colors and self._color_mode == "party_auto"
-        palette = self._vivid_party_palette() if vivid else self._album_party_palette()
+        album = None if vivid else self._album_party_palette()
+        palette = album or self._vivid_party_palette()
         colors = self._party.render(
             self._color_mode,
             now_us,
@@ -711,11 +705,11 @@ class AudioAnalyzer:
         progress = 1.0 - (song.start_us - now_us) / song.overlap_us
         if progress <= 0.0:
             return None
-        if vivid:
-            return Handoff(self._vivid_colors_of(song.hue_shift, song.sequence), progress)
-        if song.server_palette is None:
+        if not vivid and song.server_palette is None:
             return None
-        return Handoff(self._album_party_palette(song.server_palette), progress)
+        album = None if vivid else self._album_party_palette(song.server_palette)
+        palette = album or self._vivid_colors_of(song.hue_shift, song.sequence)
+        return Handoff(palette, progress)
 
     def _change_song(self, start_us: int) -> None:
         """Move on to the next song, with the colors prepared for it."""
@@ -737,7 +731,7 @@ class AudioAnalyzer:
         self._party_hue_shift = self._rng.random()
 
     def _vivid_party_palette(self) -> list[tuple[float, float, float]]:
-        """Return the party mode's vivid colors in this track's random order, for Party Auto."""
+        """Return the party mode's vivid colors in this track's random order."""
         shift = self._party_hue_shift
         if self._vivid_palette_cache is None or self._vivid_palette_cache[0] != shift:
             colors = self._vivid_colors_of(shift, self._party_sequence)
@@ -756,21 +750,26 @@ class AudioAnalyzer:
 
     def _album_party_palette(
         self, server_palette: dict[str, tuple[int, int, int] | None] | None = None
-    ) -> list[tuple[float, float, float]]:
-        """Return the album colors pushed to full saturation, with at least two distinct hues."""
-        raw, _ = self._gather_raw_palette(server_palette)
-        chromatic = [c for c in raw if colorsys.rgb_to_hsv(*c)[1] >= _PALETTE_MIN_SAT]
+    ) -> list[tuple[float, float, float]] | None:
+        """
+        Return the album colors pushed to full saturation, with at least two shades.
+
+        :param server_palette: The color@v1 fields to use instead of the current song's.
+        :return: The colors, or None for a cover without any color.
+        """
+        palette = self._server_palette if server_palette is None else server_palette
+        chromatic = _chromatic(_cover_colors(palette))
         if not chromatic:
-            return _equalize_palette(
-                _order_palette(_PARTY_DEFAULT_PALETTE), 1.0, self._palette_ceiling
-            )
-        vivid = [_vivid(color) for color in chromatic]
-        if _distinct_hue_count(vivid) < 2:
-            hue = colorsys.rgb_to_hsv(*vivid[0])[0]
-            vivid = [
+            return None
+        if _distinct_hue_count(chromatic) < 2:
+            hue = colorsys.rgb_to_hsv(*_most_saturated(chromatic))[0]
+            # the cover's own hue stays first, which makes it the lead color
+            colors = [
                 colorsys.hsv_to_rgb((hue + offset) % 1.0, 1.0, 1.0) for offset in _PARTY_HUE_OFFSETS
             ]
-        return _equalize_palette(_order_palette(vivid), 1.0, self._palette_ceiling)
+        else:
+            colors = _order_palette([_vivid(color) for color in chromatic])
+        return _equalize_palette(colors, 1.0, self._palette_ceiling)
 
     def _advance_spectrum(self, now_us: int) -> None:
         """Drain due spectrum frames and update saturation per drained frame."""
@@ -1194,9 +1193,7 @@ class AudioAnalyzer:
         deduped = _drop_close_neighbours(equalized, _PALETTE_DEDUP_DISTANCE)
         return _enforce_neighbour_contrast(deduped, deduped)
 
-    def _gather_raw_palette(
-        self, server_palette: dict[str, tuple[int, int, int] | None] | None = None
-    ) -> tuple[list[tuple[float, float, float]], bool]:
+    def _gather_raw_palette(self) -> tuple[list[tuple[float, float, float]], bool]:
         """
         Collect server colors and synthesise a gradient where needed.
 
@@ -1215,26 +1212,11 @@ class AudioAnalyzer:
         boolean flags the synthesized cases so the caller can skip passes
         that would flatten their subtle variation.
         """
-        palette = self._server_palette if server_palette is None else server_palette
-        bases: list[tuple[float, float, float]] = []
-        seen: set[tuple[int, int, int]] = set()
-        for name in _PALETTE_SOURCE_FIELDS:
-            value = palette.get(name)
-            if value is None or value in seen:
-                continue
-            seen.add(value)
-            base = (value[0] / 255.0, value[1] / 255.0, value[2] / 255.0)
-            if max(base) < _BLACK_DROP_THRESHOLD:
-                continue
-            bases.append(_boost_saturation(base, _PALETTE_SATURATION_BOOST))
-        if not bases:
-            return list(_NEUTRAL_GRADIENT), True
-        chromatic = [c for c in bases if colorsys.rgb_to_hsv(*c)[1] >= _PALETTE_MIN_SAT]
+        chromatic = _chromatic(_cover_colors(self._server_palette))
         if _distinct_hue_count(chromatic) >= 2:
             return chromatic, False
         if chromatic:
-            seed = max(chromatic, key=lambda c: colorsys.rgb_to_hsv(*c)[1])
-            return _build_shade_palette(seed), True
+            return _build_shade_palette(_most_saturated(chromatic)), True
         return list(_NEUTRAL_GRADIENT), True
 
     @staticmethod
@@ -1303,6 +1285,34 @@ def _boost_saturation(rgb: tuple[float, float, float], factor: float) -> tuple[f
     r, g, b = rgb
     h, s, v = colorsys.rgb_to_hsv(r, g, b)
     return colorsys.hsv_to_rgb(h, min(1.0, s * factor), v)
+
+
+def _cover_colors(
+    palette: dict[str, tuple[int, int, int] | None],
+) -> list[tuple[float, float, float]]:
+    """Return the distinct color@v1 fields that are bright enough to show."""
+    colors: list[tuple[float, float, float]] = []
+    seen: set[tuple[int, int, int]] = set()
+    for name in _PALETTE_SOURCE_FIELDS:
+        value = palette.get(name)
+        if value is None or value in seen:
+            continue
+        seen.add(value)
+        color = (value[0] / 255.0, value[1] / 255.0, value[2] / 255.0)
+        if max(color) < _BLACK_DROP_THRESHOLD:
+            continue
+        colors.append(_boost_saturation(color, _PALETTE_SATURATION_BOOST))
+    return colors
+
+
+def _chromatic(colors: list[tuple[float, float, float]]) -> list[tuple[float, float, float]]:
+    """Return the colors that are more than white, grey or black."""
+    return [c for c in colors if colorsys.rgb_to_hsv(*c)[1] >= _PALETTE_MIN_SAT]
+
+
+def _most_saturated(colors: list[tuple[float, float, float]]) -> tuple[float, float, float]:
+    """Return the color with the highest saturation."""
+    return max(colors, key=lambda c: colorsys.rgb_to_hsv(*c)[1])
 
 
 def _vivid(rgb: tuple[float, float, float]) -> tuple[float, float, float]:

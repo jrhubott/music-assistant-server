@@ -70,6 +70,23 @@ def _make_provider(config: ProviderConfig) -> tuple[HueEntertainmentProvider, Ma
     return provider, bridge_manager
 
 
+async def test_awesome_disables_the_settings_it_overrides() -> None:
+    """Every setting without effect in Awesome mode depends on it, directly or through the mode."""
+    provider = HueEntertainmentProvider.__new__(HueEntertainmentProvider)
+    entries = {entry.key: entry for entry in await provider.get_config_entries()}
+    for key in (CONF_BRIGHTNESS, CONF_COLOR_MODE):
+        assert entries[key].depends_on == CONF_PARTY_AWESOME
+        assert entries[key].depends_on_value_not is True
+    independent = {key for key, entry in entries.items() if entry.depends_on is None}
+    assert independent == {
+        CONF_PARTY_AWESOME,
+        CONF_PARTY_STYLE,
+        CONF_PARTY_VIVID_COLORS,
+        CONF_PARTY_NO_FLASH_LIMIT,
+        CONF_HUE_LATENCY_MS,
+    }
+
+
 async def test_settings_change_applies_in_place() -> None:
     """A brightness change updates the bridges without reloading the provider."""
     config = await _make_config()

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import colorsys
 import random
 from collections.abc import Callable
 from dataclasses import replace
@@ -94,6 +95,7 @@ def _play(
     seconds: float = 60.0,
     interval_us: int = int(_BEAT_S * 1_000_000),
     count: int = 6,
+    palette: list[RGB] = _PALETTE,
     on_tick: Callable[[PartyEngine, int], None] | None = None,
 ) -> list[list[RGB]]:
     """Render Party Auto from the start of a song, with full-power white."""
@@ -108,7 +110,7 @@ def _play(
         now = tick * _TICK_US
         index = now // interval_us
         beat = BeatEvent(index * interval_us, index % 4 == 0, interval_us)
-        frames.append(engine.render("party_auto", now, _PALETTE, [], beat, None))
+        frames.append(engine.render("party_auto", now, palette, [], beat, None))
         if on_tick:
             on_tick(engine, now)
     return frames
@@ -506,7 +508,7 @@ def _config(**values: Any) -> Any:
 
 
 def test_awesome_overrides_the_stored_light_settings() -> None:
-    """Awesome runs Party Auto at full brightness, but leaves the latency and flash limit alone."""
+    """Awesome runs Party Auto at full brightness; vivid colors, latency and flash limit stay."""
     config = _config(
         party_awesome=True,
         color_mode="ambient",
@@ -521,7 +523,7 @@ def test_awesome_overrides_the_stored_light_settings() -> None:
     assert settings.get_brightness(config) == 100
     assert settings.get_party_light_range(config) == "bright"
     assert settings.get_party_full_white(config)
-    assert settings.get_party_vivid_colors(config)
+    assert not settings.get_party_vivid_colors(config)
     assert settings.get_party_color_hop(config)
     assert settings.get_hue_latency_ms(config) == 150
     show = settings.get_party_show(config)
@@ -699,6 +701,52 @@ def test_album_colors_blend_once_they_are_known() -> None:
     assert analyzer._handoff(8_000_000, vivid=False) is not None
     analyzer.render(10_000_000)
     assert analyzer._server_palette["primary"] == (255, 0, 0)
+
+
+def test_a_cover_with_one_hue_stays_close_to_it() -> None:
+    """The cover's hue leads, and the other colors are its neighbors."""
+    analyzer = _party_analyzer()
+    analyzer.apply_color_palette({"primary": (20, 40, 160), "on_dark": (240, 240, 255)})
+    palette = analyzer._album_party_palette()
+    assert palette is not None
+    hues = [colorsys.rgb_to_hsv(*color)[0] for color in palette]
+    assert len(palette) == 3
+    assert hues[0] == pytest.approx(colorsys.rgb_to_hsv(20, 40, 160)[0])
+    assert all(abs(hue - hues[0]) < 0.1 for hue in hues)
+
+
+@pytest.mark.parametrize("style", ["chill", "groove", "club", "rave"])
+def test_a_cover_with_one_hue_gets_the_same_white(style: str) -> None:
+    """Awesome hits a song with white as often with one hue as with a colorful cover."""
+    analyzer = _party_analyzer()
+    analyzer.apply_color_palette({"primary": (20, 40, 160)})
+    palette = analyzer._album_party_palette()
+    assert palette is not None
+    show = ShowSettings(style=style, awesome=True)
+    song = _song_map()
+    seconds = len(_SONG) * 8 * _BAR_S
+    one_hue = _white_part(_play(show, song=song, seconds=seconds, palette=palette))
+    assert one_hue > 0
+    colorful = _white_part(_play(show, song=song, seconds=seconds))
+    assert one_hue == pytest.approx(colorful, rel=0.15)
+
+
+def test_a_cover_without_color_gets_the_vivid_colors() -> None:
+    """A black and white cover has nothing to match, also while its song blends in."""
+    grey: dict[str, tuple[int, int, int] | None] = {
+        "primary": (120, 120, 120),
+        "on_dark": (250, 250, 250),
+    }
+    analyzer = _party_analyzer()
+    analyzer.apply_color_palette(grey)
+    assert analyzer._album_party_palette() is None
+    analyzer.plan_handoff("b", 10_000_000, 4_000_000)
+    analyzer.set_next_palette("b", grey)
+    handoff = analyzer._handoff(8_000_000, vivid=False)
+    assert handoff is not None
+    assert len(handoff.palette) == 12
+    analyzer.render(10_000_000)
+    assert analyzer._vivid_party_palette() == handoff.palette
 
 
 def test_a_song_without_crossfade_does_not_blend() -> None:

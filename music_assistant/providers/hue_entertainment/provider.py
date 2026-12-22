@@ -131,6 +131,8 @@ class HueEntertainmentProvider(PluginProvider):
                 type=ConfigEntryType.INTEGER,
                 default_value=DEFAULT_BRIGHTNESS,
                 range=(0, 100),
+                depends_on=CONF_PARTY_AWESOME,
+                depends_on_value_not=True,
                 category="settings",
             ),
             ConfigEntry(
@@ -141,6 +143,8 @@ class HueEntertainmentProvider(PluginProvider):
                     ConfigValueOption(mode, title=mode.replace("_", " ").title())
                     for mode in COLOR_MODES
                 ],
+                depends_on=CONF_PARTY_AWESOME,
+                depends_on_value_not=True,
                 category="settings",
             ),
             ConfigEntry(
@@ -151,8 +155,6 @@ class HueEntertainmentProvider(PluginProvider):
                     ConfigValueOption(value, title=value.replace("_", " ").title())
                     for value in PARTY_STYLES
                 ],
-                depends_on=CONF_COLOR_MODE,
-                depends_on_value="party_auto",
                 category="settings",
             ),
             ConfigEntry(
@@ -244,8 +246,6 @@ class HueEntertainmentProvider(PluginProvider):
                 key=CONF_PARTY_VIVID_COLORS,
                 type=ConfigEntryType.BOOLEAN,
                 default_value=DEFAULT_PARTY_VIVID_COLORS,
-                depends_on=CONF_COLOR_MODE,
-                depends_on_value="party_auto",
                 category="settings",
             ),
             ConfigEntry(

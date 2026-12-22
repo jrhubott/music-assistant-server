@@ -603,6 +603,7 @@ def _palette_seen(analyzer: AudioAnalyzer) -> list[RGB]:
 def test_vivid_colors_replace_the_album_colors_in_party_auto() -> None:
     """With the option on Party Auto gets twelve fully saturated colors."""
     analyzer = AudioAnalyzer(_row(2), color_mode="party_auto", seed=1)
+    analyzer.apply_color_palette({"primary": (200, 0, 0), "accent": (0, 0, 200)})
     album = _palette_seen(analyzer)
     analyzer.update_settings(vivid_colors=True)
     vivid = _palette_seen(analyzer)
@@ -622,4 +623,6 @@ def test_vivid_colors_leave_other_party_modes_alone() -> None:
     """Only Party Auto takes the vivid colors."""
     plain = AudioAnalyzer(_row(2), color_mode="chase", seed=1)
     vivid = AudioAnalyzer(_row(2), color_mode="chase", vivid_colors=True, seed=1)
+    for analyzer in (plain, vivid):
+        analyzer.apply_color_palette({"primary": (200, 0, 0), "accent": (0, 0, 200)})
     assert _palette_seen(plain) == _palette_seen(vivid)

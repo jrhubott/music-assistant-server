@@ -133,8 +133,6 @@ def get_party_vivid_colors(config: ProviderConfig) -> bool:
 
     :param config: Provider config to read the setting from.
     """
-    if is_party_awesome(config):
-        return True
     value = config.get_value(CONF_PARTY_VIVID_COLORS)
     return DEFAULT_PARTY_VIVID_COLORS if value is None else str(value).lower() == "true"
 
