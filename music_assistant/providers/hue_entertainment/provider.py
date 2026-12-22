@@ -25,6 +25,20 @@ from music_assistant.providers.sendspin_lights.party_modes import (
     DEFAULT_PARTY_VIVID_COLORS,
     PARTY_LIGHT_RANGES,
 )
+from music_assistant.providers.sendspin_lights.party_show import (
+    DEFAULT_PARTY_BLACKOUTS,
+    DEFAULT_PARTY_EFFECT,
+    DEFAULT_PARTY_INTENSITY,
+    DEFAULT_PARTY_STROBES,
+    DEFAULT_PARTY_STYLE,
+    DEFAULT_PARTY_WHITE_AMOUNT,
+    PARTY_BLACKOUTS,
+    PARTY_EFFECT_CHOICES,
+    PARTY_INTENSITIES,
+    PARTY_STROBES,
+    PARTY_STYLES,
+    PARTY_WHITE_AMOUNTS,
+)
 
 from .bridge import HueEntertainmentBridgeManager
 from .constants import (
@@ -36,10 +50,18 @@ from .constants import (
     CONF_BRIGHTNESS,
     CONF_COLOR_MODE,
     CONF_HUE_LATENCY_MS,
+    CONF_PARTY_AWESOME,
+    CONF_PARTY_BLACKOUTS,
     CONF_PARTY_COLOR_HOP,
+    CONF_PARTY_EFFECTS,
     CONF_PARTY_FULL_WHITE,
+    CONF_PARTY_INTENSITY,
     CONF_PARTY_LIGHT_RANGE,
+    CONF_PARTY_NO_FLASH_LIMIT,
+    CONF_PARTY_STROBES,
+    CONF_PARTY_STYLE,
     CONF_PARTY_VIVID_COLORS,
+    CONF_PARTY_WHITE_AMOUNT,
     CONF_USERNAME,
     CONF_ZIGBEE_LIGHTS,
     CONF_ZIGBEE_NAME,
@@ -54,6 +76,7 @@ from .settings import (
     get_party_color_hop,
     get_party_full_white,
     get_party_light_range,
+    get_party_show,
     get_party_vivid_colors,
 )
 from .targets import HueAreaTarget, ZigbeeTarget
@@ -93,6 +116,12 @@ class HueEntertainmentProvider(PluginProvider):
         """
         return (
             ConfigEntry(
+                key=CONF_PARTY_AWESOME,
+                type=ConfigEntryType.BOOLEAN,
+                default_value=False,
+                category="settings",
+            ),
+            ConfigEntry(
                 key=CONF_BRIGHTNESS,
                 type=ConfigEntryType.INTEGER,
                 default_value=DEFAULT_BRIGHTNESS,
@@ -107,6 +136,66 @@ class HueEntertainmentProvider(PluginProvider):
                     ConfigValueOption(mode, title=mode.replace("_", " ").title())
                     for mode in COLOR_MODES
                 ],
+                category="settings",
+            ),
+            ConfigEntry(
+                key=CONF_PARTY_STYLE,
+                type=ConfigEntryType.STRING,
+                default_value=DEFAULT_PARTY_STYLE,
+                options=[
+                    ConfigValueOption(value, title=value.replace("_", " ").title())
+                    for value in PARTY_STYLES
+                ],
+                depends_on=CONF_COLOR_MODE,
+                depends_on_value="party_auto",
+                category="settings",
+            ),
+            ConfigEntry(
+                key=CONF_PARTY_INTENSITY,
+                type=ConfigEntryType.STRING,
+                default_value=DEFAULT_PARTY_INTENSITY,
+                options=[
+                    ConfigValueOption(value, title=value.replace("_", " ").title())
+                    for value in PARTY_INTENSITIES
+                ],
+                depends_on=CONF_COLOR_MODE,
+                depends_on_value="party_auto",
+                category="settings",
+            ),
+            ConfigEntry(
+                key=CONF_PARTY_WHITE_AMOUNT,
+                type=ConfigEntryType.STRING,
+                default_value=DEFAULT_PARTY_WHITE_AMOUNT,
+                options=[
+                    ConfigValueOption(value, title=value.replace("_", " ").title())
+                    for value in PARTY_WHITE_AMOUNTS
+                ],
+                depends_on=CONF_COLOR_MODE,
+                depends_on_value="party_auto",
+                category="settings",
+            ),
+            ConfigEntry(
+                key=CONF_PARTY_STROBES,
+                type=ConfigEntryType.STRING,
+                default_value=DEFAULT_PARTY_STROBES,
+                options=[
+                    ConfigValueOption(value, title=value.replace("_", " ").title())
+                    for value in PARTY_STROBES
+                ],
+                depends_on=CONF_COLOR_MODE,
+                depends_on_value="party_auto",
+                category="settings",
+            ),
+            ConfigEntry(
+                key=CONF_PARTY_BLACKOUTS,
+                type=ConfigEntryType.STRING,
+                default_value=DEFAULT_PARTY_BLACKOUTS,
+                options=[
+                    ConfigValueOption(value, title=value.replace("_", " ").title())
+                    for value in PARTY_BLACKOUTS
+                ],
+                depends_on=CONF_COLOR_MODE,
+                depends_on_value="party_auto",
                 category="settings",
             ),
             ConfigEntry(
@@ -144,6 +233,29 @@ class HueEntertainmentProvider(PluginProvider):
                 depends_on=CONF_COLOR_MODE,
                 depends_on_value="party_auto",
                 category="settings",
+            ),
+            *(
+                ConfigEntry(
+                    key=key,
+                    type=ConfigEntryType.STRING,
+                    default_value=DEFAULT_PARTY_EFFECT,
+                    options=[
+                        ConfigValueOption(choice, title=choice.title())
+                        for choice in PARTY_EFFECT_CHOICES
+                    ],
+                    depends_on=CONF_COLOR_MODE,
+                    depends_on_value="party_auto",
+                    category="settings",
+                    advanced=True,
+                )
+                for key in CONF_PARTY_EFFECTS.values()
+            ),
+            ConfigEntry(
+                key=CONF_PARTY_NO_FLASH_LIMIT,
+                type=ConfigEntryType.BOOLEAN,
+                default_value=False,
+                category="settings",
+                advanced=True,
             ),
             ConfigEntry(
                 key=CONF_HUE_LATENCY_MS,
@@ -298,6 +410,14 @@ class HueEntertainmentProvider(PluginProvider):
                 CONF_PARTY_FULL_WHITE,
                 CONF_PARTY_LIGHT_RANGE,
                 CONF_PARTY_VIVID_COLORS,
+                CONF_PARTY_AWESOME,
+                CONF_PARTY_STYLE,
+                CONF_PARTY_INTENSITY,
+                CONF_PARTY_WHITE_AMOUNT,
+                CONF_PARTY_STROBES,
+                CONF_PARTY_BLACKOUTS,
+                CONF_PARTY_NO_FLASH_LIMIT,
+                *CONF_PARTY_EFFECTS.values(),
             )
         }
         if changed_keys and changed_keys <= settings_keys and self._bridge_manager:
@@ -309,6 +429,7 @@ class HueEntertainmentProvider(PluginProvider):
                 full_white=get_party_full_white(config),
                 vivid_colors=get_party_vivid_colors(config),
                 color_hop=get_party_color_hop(config),
+                show=get_party_show(config),
             )
             self.config = config
             return

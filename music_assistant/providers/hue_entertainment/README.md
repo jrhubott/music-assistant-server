@@ -63,9 +63,19 @@ Music Assistant runs one Zigbee stream at a time: a start takes it over from the
 | **Confetti** | Random lights sparkle on hi-hats over a darker base colour. |
 | **Warm-Up** | Slow, soft colour movement for arrivals and dinner, with no flashing. |
 
-The modes from Party Auto on live in `sendspin_lights/party_modes.py`, next to the shared analyzer; only Hue offers them. They limit each light to three flashes per second and keep a dim floor so the room never goes fully dark. Party Auto reads the audio features queued ahead of the playhead to see a drop coming, cancels a drop whose jump in energy does not last, and ignores the jump at the start of a new track.
+The modes from Party Auto on live in `sendspin_lights/party_modes.py`, next to the shared analyzer; only Hue offers them. They limit each light to three flashes per second (unless `party_no_flash_limit` is on) and keep a dim floor so the room never goes fully dark. Party Auto reads the audio features queued ahead of the playhead to see a drop coming, cancels a drop whose jump in energy does not last, and ignores the jump at the start of a new track.
 
 Party Auto ties brightness to the song's energy: dark breakdowns with one slow accent, grooves that alternate bright and dark phrases, bright peaks with a short blinder every 16 bars, and a drop that holds the room in a contrasting color before easing into Shockwave. The `party_light_range` setting shifts these levels. With `party_vivid_colors` on, every Party Auto look draws from the Party mode's twelve vivid colors instead of the album colors. With `party_color_hop` on, Party Auto also rotates through a color hop look in grooves and peaks, like the Party mode but within Party Auto's section levels, blinders and flash limit.
+
+### The Party Auto show
+
+`sendspin_lights/party_show.py` turns the settings into the effects that run, `sendspin_lights/song_map.py` maps the song, and the engine in `party_modes.py` lays the white hits over its looks.
+
+- **Song map**: built from the stored Smart Fades analysis (beats, bars, loudness and bass over the whole song, vocals). It gives the sections, the drops with their builds and relative size, and a style: Chill, Groove, Club or Rave. The bridge looks it up when a beat schedule arrives and places it by matching the beats. A song without an analysis runs as Groove, with the drops found in the queued audio.
+- **Style and intensity** pick the effects; a Chill song stays soft at every intensity. Each `party_effect_*` setting forces one effect on or off.
+- **White hits** sit on the beat grid. The flash limiter keeps room for the hits of the next second, so it dims colors before white.
+- **Awesome** (`party_awesome`) runs everything on every song. It overrides the other light settings, including the mode and brightness, but not the latency and not the flash limit.
+- **Remove the flash limit** (`party_no_flash_limit`) is a separate switch because fast flashing can cause seizures. No other setting turns it on.
 
 ## Hue streaming layer
 
@@ -112,6 +122,14 @@ The setup flow asks for the backend (`backend`: `hue_bridge` or `zha`), then pai
 | `party_full_white` | Boolean | false | Run Party Auto's white flashes and blinders at 100% instead of 85% |
 | `party_vivid_colors` | Boolean | false | Party Auto uses the Party mode's vivid colors in a random order, new for every track, instead of the album colors |
 | `party_color_hop` | Boolean | false | Party Auto adds a color hop look to its grooves and peaks: a color per light, fading to the next every 8 beats, with a beat pulse |
+| `party_awesome` | Boolean | false | Everything at maximum, overriding the other light settings |
+| `party_style` | String | auto | Party Auto style (auto / chill / groove / club / rave) |
+| `party_intensity` | String | hard | How hard Party Auto hits (classic / normal / hard / brutal) |
+| `party_white_amount` | String | high | How often it hits with white (low / medium / high / max) |
+| `party_strobes` | String | drops | When it strobes (off / drops / peaks) |
+| `party_blackouts` | String | short | Darkness before a drop (off / short / long) |
+| `party_effect_*` | String | auto | One effect: backbeat, double_tap, kick_hits, white_ring, white_build, hard_cut, white_swap or dark_gaps (auto / always / never) |
+| `party_no_flash_limit` | Boolean | false | Remove the limit of three flashes per second per light |
 | `hue_latency_ms` | Integer | 20 | Lead time lights render ahead of the playhead (0-3000) |
 
 ## Quick Setup

@@ -32,13 +32,17 @@
     "pair_intro": {
       "label": "Enter your Hue Bridge IP address below, then press the round link button on top of the bridge and continue within 30 seconds."
     },
+    "party_awesome": {
+      "label": "Awesome mode",
+      "description": "Everything at maximum, on every song: runs Party Auto with all effects, all strobes and full brightness, and overrides every other light setting except the light latency and the flash limit."
+    },
     "brightness": {
       "label": "Brightness",
       "description": "Overall light brightness (0-100)."
     },
     "color_mode": {
       "label": "Mode",
-      "description": "Visualization style. Party Auto and the modes listed after it limit each light to three flashes per second.",
+      "description": "Visualization style. Party Auto and the modes listed after it limit each light to three flashes per second, unless that limit is removed.",
       "options": {
         "smooth": "Smooth",
         "ambient": "Ambient",
@@ -70,6 +74,84 @@
         "warm_up": "Slow, soft colour movement for arrivals and dinner, with no flashing."
       }
     },
+    "party_style": {
+      "label": "Party Auto style",
+      "description": "What kind of show Party Auto runs. Automatic looks at the whole song and picks one.",
+      "options": {
+        "auto": "Automatic",
+        "chill": "Chill",
+        "groove": "Groove",
+        "club": "Club",
+        "rave": "Rave"
+      },
+      "option_descriptions": {
+        "auto": "Picks a style per song from its tempo, loudness, bass, dynamics and genre (default).",
+        "chill": "Color movement without strobes or white hits.",
+        "groove": "Color with white accents, for pop, funk and R&B.",
+        "club": "White on the backbeat, blackouts and drop strobes, for house and dance.",
+        "rave": "Every effect, for techno, drum and bass and hard EDM."
+      }
+    },
+    "party_intensity": {
+      "label": "Party Auto intensity",
+      "description": "How hard Party Auto hits. Songs in the Chill style stay soft at every intensity.",
+      "options": {
+        "classic": "Classic",
+        "normal": "Normal",
+        "hard": "Hard",
+        "brutal": "Brutal"
+      },
+      "option_descriptions": {
+        "classic": "The original Party Auto, without the new effects.",
+        "normal": "A few white hits.",
+        "hard": "Frequent white hits that come out of the dark (default).",
+        "brutal": "Each style runs the effects of the next harder one."
+      }
+    },
+    "party_white_amount": {
+      "label": "White hits",
+      "description": "How often Party Auto hits with white. Smaller sections of a song get one step less.",
+      "options": {
+        "low": "Low",
+        "medium": "Medium",
+        "high": "High",
+        "max": "Maximum"
+      },
+      "option_descriptions": {
+        "low": "At the end of long phrases.",
+        "medium": "During half of each peak.",
+        "high": "All through the peaks (default).",
+        "max": "All through the peaks and grooves."
+      }
+    },
+    "party_strobes": {
+      "label": "Strobes",
+      "description": "When Party Auto strobes in white. Three flashes per second at most, unless the flash limit is removed.",
+      "options": {
+        "off": "Off",
+        "drops": "Drops",
+        "peaks": "Drops and peaks"
+      },
+      "option_descriptions": {
+        "off": "Never.",
+        "drops": "On drops (default).",
+        "peaks": "On drops, and at the end of each phrase in a peak."
+      }
+    },
+    "party_blackouts": {
+      "label": "Blackouts",
+      "description": "How long the room goes dark right before a drop.",
+      "options": {
+        "off": "Off",
+        "short": "Short",
+        "long": "Long"
+      },
+      "option_descriptions": {
+        "off": "A short dip instead.",
+        "short": "One beat (default).",
+        "long": "Two beats."
+      }
+    },
     "party_light_range": {
       "label": "Party Auto light range",
       "description": "How bright Party Auto runs between its big moments.",
@@ -95,6 +177,82 @@
     "party_color_hop": {
       "label": "Color hop",
       "description": "Party Auto also uses a color hop look in grooves and peaks: each light shows its own color, fading to the next one every 8 beats, with a pulse on the beat."
+    },
+    "party_effect_backbeat": {
+      "label": "Effect: Backbeat",
+      "description": "White hits on beats two and four. Automatic follows the style and intensity.",
+      "options": {
+        "auto": "Automatic",
+        "always": "Always",
+        "never": "Never"
+      }
+    },
+    "party_effect_double_tap": {
+      "label": "Effect: Double tap",
+      "description": "Two quick white hits at the start of a phrase. Automatic follows the style and intensity.",
+      "options": {
+        "auto": "Automatic",
+        "always": "Always",
+        "never": "Never"
+      }
+    },
+    "party_effect_kick_hits": {
+      "label": "Effect: Kick accents",
+      "description": "A white hit on kicks and snares that are much harder than the rest. Automatic follows the style and intensity.",
+      "options": {
+        "auto": "Automatic",
+        "always": "Always",
+        "never": "Never"
+      }
+    },
+    "party_effect_white_ring": {
+      "label": "Effect: White shockwave",
+      "description": "A white ring that bursts from the center of the room every fourth bar. Automatic follows the style and intensity.",
+      "options": {
+        "auto": "Automatic",
+        "always": "Always",
+        "never": "Never"
+      }
+    },
+    "party_effect_white_build": {
+      "label": "Effect: White build",
+      "description": "Builds bleed from color to white, with hits that speed up toward the drop. Automatic follows the style and intensity.",
+      "options": {
+        "auto": "Automatic",
+        "always": "Always",
+        "never": "Never"
+      }
+    },
+    "party_effect_hard_cut": {
+      "label": "Effect: Hard cuts",
+      "description": "The whole room snaps between one color and near darkness on the beat. Automatic follows the style and intensity.",
+      "options": {
+        "auto": "Automatic",
+        "always": "Always",
+        "never": "Never"
+      }
+    },
+    "party_effect_white_swap": {
+      "label": "Effect: White swap",
+      "description": "Alternating lights trade white and a deep color on the beat. Automatic follows the style and intensity.",
+      "options": {
+        "auto": "Automatic",
+        "always": "Always",
+        "never": "Never"
+      }
+    },
+    "party_effect_dark_gaps": {
+      "label": "Effect: Dark gaps",
+      "description": "Keeps the room darker between hits, so the white stands out. Automatic follows the style and intensity.",
+      "options": {
+        "auto": "Automatic",
+        "always": "Always",
+        "never": "Never"
+      }
+    },
+    "party_no_flash_limit": {
+      "label": "Remove the flash limit",
+      "description": "Warning: fast flashing light can cause seizures in people with photosensitive epilepsy, including people who never had one. This removes the limit of three flashes per second per light from Party Auto and the modes listed after it, and makes strobes much faster. Leave it off unless you are sure about everyone in the room."
     },
     "hue_latency_ms": {
       "label": "Light latency (ms)",

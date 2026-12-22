@@ -34,6 +34,8 @@ if TYPE_CHECKING:
     from aiosendspin.models.visualizer import BeatTiming
 
     from .models import LightChannel
+    from .party_show import ShowSettings
+    from .song_map import SongMap
 
 # color@v1 fields harvested for the cycling palette. Order here is only the
 # collection order — the rendering palette is reordered for vibrancy + maximal
@@ -342,6 +344,7 @@ class AudioAnalyzer:
         full_white: bool = DEFAULT_PARTY_FULL_WHITE,
         vivid_colors: bool = DEFAULT_PARTY_VIVID_COLORS,
         color_hop: bool = DEFAULT_PARTY_COLOR_HOP,
+        show: ShowSettings | None = None,
         seed: int | None = None,
     ) -> None:
         """
@@ -356,7 +359,8 @@ class AudioAnalyzer:
         ``light_range`` sets how bright Party Auto runs, and ``full_white`` runs its
         white flashes and blinders at full power. ``vivid_colors`` gives Party Auto the
         party mode's vivid random colors instead of the album colors, and ``color_hop``
-        adds the color hop look to Party Auto's grooves and peaks.
+        adds the color hop look to Party Auto's grooves and peaks. ``show`` holds Party Auto's
+        style, intensity and effects.
         """
         self._channels = channels
         self._color_mode = color_mode
@@ -401,7 +405,11 @@ class AudioAnalyzer:
         self._peak_set_at_us: int | None = None
         self._last_peak_us: int | None = None
         self._party = PartyEngine(
-            channels, light_range=light_range, full_white=full_white, color_hop=color_hop
+            channels,
+            light_range=light_range,
+            full_white=full_white,
+            color_hop=color_hop,
+            show=show,
         )
         self._vivid_colors = vivid_colors
 
@@ -432,8 +440,11 @@ class AudioAnalyzer:
         full_white: bool | None = None,
         vivid_colors: bool | None = None,
         color_hop: bool | None = None,
+        show: ShowSettings | None = None,
     ) -> None:
         """Update settings without reset."""
+        if show is not None:
+            self._party.set_show(show)
         if vivid_colors is not None:
             self._vivid_colors = vivid_colors
         if color_hop is not None:
@@ -512,6 +523,15 @@ class AudioAnalyzer:
                 )
             )
             self._last_beat_in_bar = bib
+
+    def set_song_map(self, song: SongMap, anchor_us: int) -> None:
+        """
+        Let Party Auto follow the map of the song whose beats are scheduled.
+
+        :param song: The map of the song.
+        :param anchor_us: Playback time of the song's position zero.
+        """
+        self._party.set_song_map(song, anchor_us)
 
     def clear_beat_schedule(self) -> None:
         """Drop only the beat schedule (a track change re-pushes it; spectrum keeps flowing)."""
