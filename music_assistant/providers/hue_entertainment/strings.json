@@ -34,7 +34,7 @@
     },
     "party_awesome": {
       "label": "Awesome mode",
-      "description": "Gives every song the most it can take: runs Party Auto at full brightness and pushes the style of the song to its limit, from rich color with one white swell for Chill to every effect and strobe for Rave. Overrides every other light setting except the style, the light latency and the flash limit."
+      "description": "Gives every song the most it can take: runs Party Auto at full brightness and pushes the style of the song to its limit, from rich color with one white swell for Chill to every effect and strobe for Rave. Overrides every other light setting except the style, the vivid colors, the light latency and the flash limit."
     },
     "brightness": {
       "label": "Brightness",
@@ -192,7 +192,7 @@
     },
     "party_vivid_colors": {
       "label": "Vivid colors",
-      "description": "Party Auto uses vivid, fully saturated colors in a random order instead of the album colors. The colors change with every track."
+      "description": "Party Auto and Awesome mode use vivid, fully saturated colors in a random order instead of the album colors. The colors change with every track. Covers without any color always get them."
     },
     "party_color_hop": {
       "label": "Color hop",
