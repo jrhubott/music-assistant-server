@@ -15,6 +15,8 @@ from music_assistant.controllers.streams.audio import voice_lead_in_limit, voice
 from music_assistant.controllers.streams.constants import (
     ATTR_VOICE_BED,
     ATTR_VOICE_DUCK_DB,
+    ATTR_VOICE_FADE_IN,
+    ATTR_VOICE_FADE_OUT,
     ATTR_VOICE_LEAD_IN,
     VOICE_BED_FADE,
     VOICE_BED_MIN_REST,
@@ -187,6 +189,17 @@ def test_the_music_dip_sets_the_style() -> None:
     assert style.duck_depth == pytest.approx(0.9)
     assert style.ease_in_seconds == VOICE_EASE_IN
     assert voice_over_style(cast("Any", second)) == VoiceOverStyle()
+
+
+@pytest.mark.parametrize("bed", [False, True])
+def test_the_fades_of_the_voice_set_the_style(bed: bool) -> None:
+    """The configured fades win over the defaults, also when they are zero."""
+    _first, clip, _second = _show()
+    clip.extra_attributes |= {ATTR_VOICE_BED: bed, ATTR_VOICE_FADE_OUT: 3.5, ATTR_VOICE_FADE_IN: 0}
+
+    style = voice_over_style(cast("Any", clip))
+
+    assert (style.fade_out_seconds, style.ease_in_seconds) == (3.5, 0)
 
 
 def _bed_show(

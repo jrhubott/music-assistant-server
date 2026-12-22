@@ -108,6 +108,8 @@ from music_assistant.controllers.streams.audio_processing import (
 from music_assistant.controllers.streams.constants import (
     ATTR_VOICE_BED,
     ATTR_VOICE_DUCK_DB,
+    ATTR_VOICE_FADE_IN,
+    ATTR_VOICE_FADE_OUT,
     ATTR_VOICE_LEAD_IN,
     CONF_ALLOW_CROSSFADE_SAME_ALBUM,
     DEFAULT_VOLUME_NORMALIZATION_MODE,
@@ -569,12 +571,17 @@ def voice_over_style(queue_item: QueueItem) -> VoiceOverStyle:
 
     :param queue_item: The spoken item.
     """
-    if (duck_db := queue_item.extra_attributes.get(ATTR_VOICE_DUCK_DB)) is None:
+    attributes = queue_item.extra_attributes
+    if (duck_db := attributes.get(ATTR_VOICE_DUCK_DB)) is None:
         return VoiceOverStyle()
+    fade_out = attributes.get(ATTR_VOICE_FADE_OUT)
+    if fade_out is None and keeps_voice_bed(queue_item):
+        fade_out = VOICE_BED_FADE
+    fade_in = attributes.get(ATTR_VOICE_FADE_IN)
     return VoiceOverStyle(
         duck_depth=1 - 10 ** (-float(duck_db) / 20),
-        ease_in_seconds=VOICE_EASE_IN,
-        fade_out_seconds=VOICE_BED_FADE if keeps_voice_bed(queue_item) else None,
+        ease_in_seconds=VOICE_EASE_IN if fade_in is None else float(fade_in),
+        fade_out_seconds=None if fade_out is None else float(fade_out),
     )
 
 

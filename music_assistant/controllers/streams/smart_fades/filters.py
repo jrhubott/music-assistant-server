@@ -545,7 +545,8 @@ class VoiceLeadInFilter(Filter):
         self.overlap_seconds = overlap_seconds
         self.duck_depth = duck_depth
         half = overlap_seconds / 2
-        self.fade_seconds = half if fade_seconds is None else min(fade_seconds, half)
+        # never shorter than a click-free cut
+        self.fade_seconds = half if fade_seconds is None else min(max(fade_seconds, 0.05), half)
         super().__init__(logger)
 
     def apply(self, input_fadein_label: str, input_fadeout_label: str) -> list[str]:
