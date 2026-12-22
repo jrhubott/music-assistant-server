@@ -363,6 +363,26 @@ MIN_VOICE_OVER_DURATION: Final[float] = 1.0
 # Seconds over which the music under a voice over ramps back to full level once the
 # voice has ended.
 VOICE_OVER_RAMP: Final[float] = 0.4
+# Seconds over which the music dips before a voice that starts over the end of a track.
+VOICE_LEAD_IN_DIP: Final[float] = 0.6
+
+# Seconds over which the track after a blended voice rises to its ducked level.
+VOICE_EASE_IN: Final[float] = 1.0
+
+# Seconds a track that stays under a whole voice takes to fade out at the end of it.
+VOICE_BED_FADE: Final[float] = 2.0
+
+# Seconds of such a voice that at least stay out of the mix with the track before it.
+VOICE_BED_MIN_REST: Final[float] = 1.0
+
+# QueueItem.extra_attributes keys of a spoken item that blends with the tracks around it.
+# How many seconds it may start before the end of the track before it, 0 for as long as the
+# crossfade; only an item that carries this key starts over that track.
+ATTR_VOICE_LEAD_IN: Final[str] = "voice_lead_in"
+# How many dB the music dips under it.
+ATTR_VOICE_DUCK_DB: Final[str] = "voice_duck_db"
+# True keeps the track before it playing under it until the track after it comes in.
+ATTR_VOICE_BED: Final[str] = "voice_bed"
 
 # Maximum wait for a provider source-stream slot before a speculative attempt gives up.
 STREAM_SLOT_WAIT_TIMEOUT: Final[float] = 5.0
