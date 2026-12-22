@@ -152,6 +152,26 @@
         "long": "Two beats."
       }
     },
+    "party_colors": {
+      "label": "Colors per song",
+      "description": "How many colors Party Auto uses in one song. White hits come on top.",
+      "options": {
+        "auto": "Automatic",
+        "one": "One",
+        "two": "Two",
+        "all": "All"
+      },
+      "option_descriptions": {
+        "auto": "Two, or all at the Classic intensity (default).",
+        "one": "One color and its darker shade.",
+        "two": "A lead color and a contrasting one.",
+        "all": "The whole palette."
+      }
+    },
+    "party_handoff": {
+      "label": "Blend into the next song",
+      "description": "During a crossfade the colors of the next song move across the room. Its first loud bar then gets a hit, except in Chill songs. Not used at the Classic intensity."
+    },
     "party_light_range": {
       "label": "Party Auto light range",
       "description": "How bright Party Auto runs between its big moments.",

@@ -14,7 +14,7 @@ import itertools
 import math
 import random
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from .models import LightColor
@@ -25,6 +25,7 @@ from .party_modes import (
     DEFAULT_PARTY_VIVID_COLORS,
     PARTY_MODES,
     BeatEvent,
+    Handoff,
     PartyEngine,
 )
 
@@ -113,6 +114,25 @@ _PARTY_DEFAULT_PALETTE: list[tuple[float, float, float]] = [
 _PARTY_MIN_SAT = 0.9
 # Hue offsets that turn a single-hue cover into a contrasting party palette.
 _PARTY_HUE_OFFSETS: tuple[float, ...] = (0.0, 0.5, 0.08, 0.58)
+
+
+# A song can start past its own intro, which makes the overlap look longer than it is.
+_HANDOFF_MAX_US = 12_000_000
+# The queue can still name the song before for a moment after the lights changed over.
+_HANDOFF_SETTLE_US = 15_000_000
+
+
+@dataclass(slots=True)
+class _NextSong:
+    """The song the lights are about to change over to."""
+
+    song_id: str
+    start_us: int
+    overlap_us: int
+    hue_shift: float
+    # colors of its cover, None while they are unknown
+    server_palette: dict[str, tuple[int, int, int] | None] | None = None
+    sequence: list[int] = field(default_factory=list)
 
 
 @dataclass(frozen=True, slots=True)
@@ -422,6 +442,10 @@ class AudioAnalyzer:
         self._party_palette_cache: tuple[float, list[tuple[float, float, float]]] | None = None
         self._vivid_palette_cache: tuple[float, list[tuple[float, float, float]]] | None = None
         self._party_peak_position: float = 0.0
+        self._song_id: str | None = None
+        self._song_since_us = 0
+        self._previous_song_id: str | None = None
+        self._next_song: _NextSong | None = None
 
         # Spatial layout — cached once because channel positions don't change
         # for the lifetime of an analyzer.
@@ -529,14 +553,69 @@ class AudioAnalyzer:
         """
         self._party.set_song_map(song, anchor_us)
 
+    def set_song(self, song_id: str, now_us: int) -> None:
+        """
+        Tell which song plays, so its colors last until the next one.
+
+        :param song_id: Identifies the song in the queue.
+        :param now_us: The current server-clock time.
+        """
+        if song_id == self._song_id:
+            return
+        if self._next_song is not None and song_id == self._next_song.song_id:
+            self._change_song(now_us)
+            return
+        settling = now_us - self._song_since_us < _HANDOFF_SETTLE_US
+        if song_id == self._previous_song_id and settling:
+            return
+        if self._song_id is not None:
+            self._draw_colors()
+            self._party.start_song(now_us)
+        self._previous_song_id = None
+        self._song_id = song_id
+
+    def plan_handoff(self, song_id: str, start_us: int, overlap_us: int) -> None:
+        """
+        Prepare the change to the next song; call again when its times move.
+
+        :param song_id: Identifies the next song in the queue.
+        :param start_us: Playback time from which only the next song is heard.
+        :param overlap_us: How long both songs are heard before that.
+        """
+        if song_id == self._song_id:
+            self._next_song = None
+            return
+        overlap_us = min(overlap_us, _HANDOFF_MAX_US)
+        if self._next_song is None or self._next_song.song_id != song_id:
+            self._next_song = _NextSong(song_id, start_us, overlap_us, self._rng.random())
+            return
+        self._next_song.start_us = start_us
+        self._next_song.overlap_us = overlap_us
+
+    def set_next_palette(
+        self, song_id: str, palette: dict[str, tuple[int, int, int] | None]
+    ) -> None:
+        """
+        Set the cover colors of the next song.
+
+        :param song_id: The song the colors belong to; ignored when it is no longer next.
+        :param palette: The color@v1 fields.
+        """
+        if self._next_song is not None and self._next_song.song_id == song_id:
+            self._next_song.server_palette = palette
+
+    def cancel_handoff(self) -> None:
+        """Forget the next song, because the queue changed or playback stopped."""
+        self._next_song = None
+
     def clear_beat_schedule(self) -> None:
         """Drop only the beat schedule (a track change re-pushes it; spectrum keeps flowing)."""
         self._beats.clear()
         self._last_beat_in_bar = -1
         self._party.clear_schedule()
-        # New track: draw a fresh colour sequence and hue rotation.
-        self._party_sequence = []
-        self._party_hue_shift = self._rng.random()
+        # A new track draws fresh colours; with known songs they change with the song instead.
+        if self._song_id is None:
+            self._draw_colors()
         # The peak walker keeps counting onsets while beats drive the colours: start
         # the no-beat fallback from there instead of racing to catch up.
         self._party_peak_position = self._party_peak_target()
@@ -544,6 +623,8 @@ class AudioAnalyzer:
     def clear_beats(self) -> None:
         """Drop the entire beat schedule + pending peaks (seek / stream end)."""
         self.clear_beat_schedule()
+        self.cancel_handoff()
+        self._previous_song_id = None
         self._party.reset()
         self._pending_peaks.clear()
         self._peak_boost = 0.0
@@ -558,6 +639,8 @@ class AudioAnalyzer:
 
     def render(self, now_us: int) -> list[LightColor]:
         """Render every channel at server-clock time ``now_us``."""
+        if self._next_song is not None and now_us >= self._next_song.start_us:
+            self._change_song(self._next_song.start_us)
         self._prune(now_us)
         self._advance_spectrum(now_us)
         if self._color_mode in PARTY_MODES:
@@ -603,33 +686,74 @@ class AudioAnalyzer:
         if prior is not None and next_beat is not None and segment is not None and segment > 0:
             beat = BeatEvent(prior.timestamp_us, prior.is_downbeat, segment)
         vivid = self._vivid_colors and self._color_mode == "party_auto"
+        palette = self._vivid_party_palette() if vivid else self._album_party_palette()
         colors = self._party.render(
             self._color_mode,
             now_us,
-            self._vivid_party_palette() if vivid else self._album_party_palette(),
+            palette,
             self._spectrum,
             beat,
             self._last_peak_us,
+            self._handoff(now_us, vivid=vivid),
         )
         return self._fill_per_channel(colors, self._brightness, None)
+
+    def _handoff(self, now_us: int, *, vivid: bool) -> Handoff | None:
+        """Return the next song's colors while both songs are heard."""
+        song = self._next_song
+        if song is None or song.overlap_us <= 0:
+            return None
+        progress = 1.0 - (song.start_us - now_us) / song.overlap_us
+        if progress <= 0.0:
+            return None
+        if vivid:
+            return Handoff(self._vivid_colors_of(song.hue_shift, song.sequence), progress)
+        if song.server_palette is None:
+            return None
+        return Handoff(self._album_party_palette(song.server_palette), progress)
+
+    def _change_song(self, start_us: int) -> None:
+        """Move on to the next song, with the colors prepared for it."""
+        song = self._next_song
+        if song is None:
+            return
+        self._next_song = None
+        self._previous_song_id, self._song_id = self._song_id, song.song_id
+        self._song_since_us = start_us
+        self._party_hue_shift = song.hue_shift
+        self._party_sequence = song.sequence
+        if song.server_palette is not None:
+            self._server_palette.update(song.server_palette)
+        self._party.start_song(start_us)
+
+    def _draw_colors(self) -> None:
+        """Draw a fresh colour sequence and hue rotation."""
+        self._party_sequence = []
+        self._party_hue_shift = self._rng.random()
 
     def _vivid_party_palette(self) -> list[tuple[float, float, float]]:
         """Return the party mode's vivid colors in this track's random order, for Party Auto."""
         shift = self._party_hue_shift
         if self._vivid_palette_cache is None or self._vivid_palette_cache[0] != shift:
-            colors = [
-                colorsys.hsv_to_rgb((_PARTY_HUES[self._party_index(i)] + shift) % 1.0, 1.0, 1.0)
-                for i in range(len(_PARTY_HUES))
-            ]
-            self._vivid_palette_cache = (
-                shift,
-                _equalize_palette(colors, 1.0, self._palette_ceiling),
-            )
+            colors = self._vivid_colors_of(shift, self._party_sequence)
+            self._vivid_palette_cache = (shift, colors)
         return self._vivid_palette_cache[1]
 
-    def _album_party_palette(self) -> list[tuple[float, float, float]]:
+    def _vivid_colors_of(
+        self, shift: float, sequence: list[int]
+    ) -> list[tuple[float, float, float]]:
+        """Return the vivid colors for a hue rotation and random order, which is filled in."""
+        colors = [
+            colorsys.hsv_to_rgb((_PARTY_HUES[self._party_index(i, sequence)] + shift) % 1, 1.0, 1.0)
+            for i in range(len(_PARTY_HUES))
+        ]
+        return _equalize_palette(colors, 1.0, self._palette_ceiling)
+
+    def _album_party_palette(
+        self, server_palette: dict[str, tuple[int, int, int] | None] | None = None
+    ) -> list[tuple[float, float, float]]:
         """Return the album colors pushed to full saturation, with at least two distinct hues."""
-        raw, _ = self._gather_raw_palette()
+        raw, _ = self._gather_raw_palette(server_palette)
         chromatic = [c for c in raw if colorsys.rgb_to_hsv(*c)[1] >= _PALETTE_MIN_SAT]
         if not chromatic:
             return _equalize_palette(
@@ -787,21 +911,22 @@ class AudioAnalyzer:
             self._party_palette_cache = (shift, colors)
         return self._party_palette_cache[1]
 
-    def _party_index(self, position: int) -> int:
-        """Palette index at ``position`` of the random sequence, extended on demand."""
+    def _party_index(self, position: int, sequence: list[int] | None = None) -> int:
+        """Palette index at ``position`` of the (current) random sequence, extended on demand."""
+        sequence = self._party_sequence if sequence is None else sequence
         size = len(_PARTY_HUES)
         position = max(0, position)
-        while len(self._party_sequence) <= position:
-            if self._party_sequence:
-                previous = self._party_sequence[-1]
+        while len(sequence) <= position:
+            if sequence:
+                previous = sequence[-1]
                 # Skip the previous colour and its two neighbours on the hue wheel.
                 choices = [
                     i for i in range(size) if min((i - previous) % size, (previous - i) % size) > 1
                 ]
             else:
                 choices = list(range(size))
-            self._party_sequence.append(self._rng.choice(choices))
-        return self._party_sequence[position]
+            sequence.append(self._rng.choice(choices))
+        return sequence[position]
 
     def _party_color(self, step: float, channel_index: int) -> tuple[float, float, float]:
         """Return a light's colour at a fractional step (neighbouring lights ripple)."""
@@ -1058,7 +1183,9 @@ class AudioAnalyzer:
         deduped = _drop_close_neighbours(equalized, _PALETTE_DEDUP_DISTANCE)
         return _enforce_neighbour_contrast(deduped, deduped)
 
-    def _gather_raw_palette(self) -> tuple[list[tuple[float, float, float]], bool]:
+    def _gather_raw_palette(
+        self, server_palette: dict[str, tuple[int, int, int] | None] | None = None
+    ) -> tuple[list[tuple[float, float, float]], bool]:
         """
         Collect server colors and synthesise a gradient where needed.
 
@@ -1077,10 +1204,11 @@ class AudioAnalyzer:
         boolean flags the synthesized cases so the caller can skip passes
         that would flatten their subtle variation.
         """
+        palette = self._server_palette if server_palette is None else server_palette
         bases: list[tuple[float, float, float]] = []
         seen: set[tuple[int, int, int]] = set()
         for name in _PALETTE_SOURCE_FIELDS:
-            value = self._server_palette.get(name)
+            value = palette.get(name)
             if value is None or value in seen:
                 continue
             seen.add(value)

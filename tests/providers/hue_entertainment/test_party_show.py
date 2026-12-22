@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import random
 from collections.abc import Callable
+from dataclasses import replace
+from itertools import pairwise
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, Mock
@@ -19,9 +22,12 @@ from music_assistant.providers.hue_entertainment.bridge import (
     _genres,
     _match_beats,
 )
+from music_assistant.providers.sendspin.player import SendspinPlayer
+from music_assistant.providers.sendspin_lights.analyzer import AudioAnalyzer
 from music_assistant.providers.sendspin_lights.party_modes import (
     RGB,
     BeatEvent,
+    Handoff,
     PartyEngine,
     _Section,
 )
@@ -429,9 +435,7 @@ async def test_bridge_hands_over_the_map_of_the_next_song() -> None:
     bridge.target = Mock(client_id="hue")
     get_analysis = AsyncMock(return_value=analysis)
     bridge.mass = Mock()
-    bridge.mass.player_queues.get_active_queue.return_value = Mock(
-        current_item=other, next_item=item
-    )
+    bridge.mass.players.get_active_queue.return_value = Mock(current_item=other, next_item=item)
     bridge.mass.streams.audio_analysis.get_audio_analysis = get_analysis
     beats = [BeatTiming(int(5_000_000 + b * 1e6), is_downbeat=False) for b in analysis.beats]
     await bridge._load_song_map(beats)
@@ -490,3 +494,227 @@ def test_show_settings_fall_back_to_their_defaults() -> None:
     assert show.effects["backbeat"] == "auto"
     assert show.flash_limit
     assert not settings.get_party_show(_config(party_no_flash_limit=True)).flash_limit
+
+
+def _hues(frames: list[list[RGB]]) -> set[int]:
+    """Return which of the red, green and blue test colors show up, white left aside."""
+    return {
+        color.index(max(color))
+        for frame in frames
+        for color in frame
+        if max(color) > 0.3 and sorted(color)[1] < 0.3 * max(color)
+    }
+
+
+@pytest.mark.parametrize(("colors", "expected"), [("auto", 2), ("one", 1), ("two", 2), ("all", 3)])
+def test_a_song_keeps_to_its_colors(colors: str, expected: int) -> None:
+    """Party Auto uses no more colors than set, from the first bar to the last."""
+    show = ShowSettings(intensity="hard", colors=colors)
+    assert len(_hues(_play(show, song=_song_map(), seconds=130))) == expected
+
+
+def test_classic_keeps_the_whole_palette() -> None:
+    """The original look has no color limit and no handoff, unless a limit is set."""
+    show = resolve_show(ShowSettings(intensity="classic"), "club")
+    assert show.colors is None
+    assert not show.handoff
+    assert resolve_show(ShowSettings(intensity="classic", colors="one"), "club").colors == 1
+
+
+def test_the_second_color_contrasts_with_the_first() -> None:
+    """The color furthest from the lead color is kept, not just the next one."""
+    engine = PartyEngine(_row(2), random.Random(1), show=ShowSettings(intensity="hard"))  # noqa: S311
+    orange: RGB = (0.85, 0.3, 0.0)
+    assert engine._song_colors([_PALETTE[0], orange, _PALETTE[1]]) == _PALETTE[:2]
+
+
+@pytest.mark.parametrize("count", [1, 2, 6])
+def test_a_handoff_ends_on_the_new_colors(count: int) -> None:
+    """The room starts in the old color and is all in the new one at the end."""
+    engine = PartyEngine(_row(count), random.Random(1), show=ShowSettings(intensity="hard"))  # noqa: S311
+    red, green = [_PALETTE[0]], [_PALETTE[2]]
+    beat = BeatEvent(0, True, 500_000)
+    seen = [
+        engine.render("party_auto", tick * _TICK_US, red, [], beat, None, Handoff(green, tick / 90))
+        for tick in range(91)
+    ]
+    assert all(color[0] > color[1] for color in seen[0])
+    assert all(color[1] > color[0] for color in seen[-1])
+    if count > 2:
+        middle = [color[1] > color[0] for color in seen[45]]
+        assert any(middle)
+        assert not all(middle)
+
+
+def _opening_drops(song: SongMap | None, *, show: ShowSettings, start_us: int = 0) -> list[int]:
+    """Return when drops start in a loud song that follows another one."""
+    drops: list[int] = []
+
+    def watch(engine: PartyEngine, now_us: int) -> None:
+        if now_us == 0:
+            engine.start_song(start_us)
+        if engine._drop_start_us and engine._drop_start_us not in drops:
+            drops.append(engine._drop_start_us)
+
+    _play(show, song=song, seconds=50, on_tick=watch)
+    return drops
+
+
+def test_a_new_song_opens_on_its_first_loud_bar() -> None:
+    """The hit comes where the map says the song gets loud, once."""
+    song = build_song_map(_analysis((0.2, 0.2, 0.9, 0.9, 0.9, 0.9)))
+    assert song is not None
+    # without its own drop there, only the opening can hit
+    song = replace(song, drops=())
+    loud_s = song.next_loud(0.0)
+    assert loud_s is not None
+    drops = _opening_drops(song, show=ShowSettings(style="club", intensity="hard"))
+    assert len(drops) == 1
+    assert abs(drops[0] - max(loud_s, _BAR_S) * 1_000_000) < _BEAT_S * 1_000_000
+    assert not _opening_drops(song, show=ShowSettings(style="chill", intensity="hard"))
+    assert not _opening_drops(
+        song, show=ShowSettings(style="club", intensity="hard", handoff=False)
+    )
+    assert not _opening_drops(song, show=ShowSettings(style="club", intensity="classic"))
+
+
+def test_a_drop_close_by_takes_the_opening_hit() -> None:
+    """A song whose own drop follows within eight bars does not get two hits."""
+    song = _song_map()
+    first = song.drops[0].at_s * 1_000_000
+    drops = _opening_drops(song, show=ShowSettings(style="club", intensity="hard"))
+    gaps = [later - earlier for earlier, later in pairwise(drops)]
+    assert all(gap >= 8 * _BAR_S * 1_000_000 - _TICK_US for gap in gaps)
+    assert any(abs(at - first) < _BEAT_S * 1_000_000 for at in drops)
+
+
+def test_the_opening_stays_within_the_flash_limit() -> None:
+    """Blending into a song and hitting on its opening keeps to three flashes per second."""
+    engine = PartyEngine(
+        _row(),
+        random.Random(1),  # noqa: S311
+        full_white=True,
+        show=ShowSettings(intensity="brutal", white_amount="max", strobes="peaks", style="rave"),
+    )
+    engine.set_song_map(_song_map(), -60_000_000)
+    interval_us = int(_BEAT_S * 1_000_000)
+    frames = []
+    for tick in range(1200):
+        now = tick * _TICK_US
+        if tick == 300:
+            engine.start_song(now)
+            engine.clear_schedule()
+            engine.set_song_map(_song_map(), now)
+        index = now // interval_us
+        beat = BeatEvent(index * interval_us, index % 4 == 0, interval_us)
+        handoff = Handoff(_PALETTE[::-1], tick / 300) if tick < 300 else None
+        palette = _PALETTE if tick < 300 else _PALETTE[::-1]
+        frames.append(engine.render("party_auto", now, palette, [], beat, None, handoff))
+    assert _most_flashes(frames) <= 3
+
+
+def _party_analyzer(**values: Any) -> AudioAnalyzer:
+    """Return an analyzer that runs Party Auto while the song "a" plays."""
+    analyzer = AudioAnalyzer(_row(2), color_mode="party_auto", seed=1, **values)
+    analyzer.set_song("a", 0)
+    return analyzer
+
+
+def test_the_colors_last_until_the_next_song() -> None:
+    """A seek keeps the colors, the next song brings the ones it was announced with."""
+    analyzer = _party_analyzer(vivid_colors=True)
+    first = analyzer._vivid_party_palette()
+    analyzer.clear_beats()
+    analyzer.set_song("a", 1_000_000)
+    assert analyzer._vivid_party_palette() == first
+    analyzer.plan_handoff("b", 10_000_000, 4_000_000)
+    assert analyzer._handoff(5_000_000, vivid=True) is None
+    handoff = analyzer._handoff(8_000_000, vivid=True)
+    assert handoff is not None
+    assert handoff.progress == 0.5
+    analyzer.render(10_000_000)
+    assert analyzer._vivid_party_palette() == handoff.palette
+    assert handoff.palette != first
+    # the queue still names the old song for a moment, and is late to announce the new one
+    analyzer.set_song("a", 10_500_000)
+    analyzer.plan_handoff("b", 10_000_000, 4_000_000)
+    analyzer.clear_beat_schedule()
+    analyzer.set_song("b", 11_000_000)
+    assert analyzer._vivid_party_palette() == handoff.palette
+    # going back to the old song later on is a real change
+    analyzer.set_song("a", 60_000_000)
+    assert analyzer._vivid_party_palette() != handoff.palette
+
+
+def test_album_colors_blend_once_they_are_known() -> None:
+    """Without the next cover's colors there is no blend; late answers are ignored."""
+    analyzer = _party_analyzer()
+    analyzer.plan_handoff("b", 10_000_000, 4_000_000)
+    assert analyzer._handoff(8_000_000, vivid=False) is None
+    analyzer.set_next_palette("c", {"primary": (255, 0, 0)})
+    assert analyzer._handoff(8_000_000, vivid=False) is None
+    analyzer.set_next_palette("b", {"primary": (255, 0, 0)})
+    assert analyzer._handoff(8_000_000, vivid=False) is not None
+    analyzer.render(10_000_000)
+    assert analyzer._server_palette["primary"] == (255, 0, 0)
+
+
+def test_a_song_without_crossfade_does_not_blend() -> None:
+    """The colors change at once where the songs do not overlap, or the plan is dropped."""
+    analyzer = _party_analyzer(vivid_colors=True)
+    first = analyzer._vivid_party_palette()
+    analyzer.plan_handoff("b", 10_000_000, 0)
+    assert analyzer._handoff(9_999_999, vivid=True) is None
+    analyzer.cancel_handoff()
+    analyzer.render(10_000_000)
+    assert analyzer._vivid_party_palette() == first
+
+
+async def test_bridge_announces_the_next_song(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The bridge passes on when the next song starts, the overlap and its cover colors."""
+    names = ("background_dark", "background_light", "primary", "accent", "on_dark", "on_light")
+    palette = SimpleNamespace(**dict.fromkeys(names, (1, 2, 3)))
+    get_palette = AsyncMock(return_value=palette)
+    monkeypatch.setattr(
+        "music_assistant.providers.hue_entertainment.bridge.get_palette_for_url", get_palette
+    )
+    item = SimpleNamespace(
+        queue_item_id="b", image=Mock(), streamdetails=SimpleNamespace(seek_position=8)
+    )
+    player = Mock(spec=SendspinPlayer)
+    player.playback_session = Mock()
+    media = Mock(source_id="queue", queue_item_id="b")
+    player.playback_session.upcoming_item.return_value = (Mock(), media, 5_000_000)
+    bridge = HueEntertainmentBridge.__new__(HueEntertainmentBridge)
+    bridge._analyzer = analyzer = Mock()
+    bridge._next_item_id = bridge._next_palette_task = None
+    bridge._sendspin_client = Mock()
+    bridge._sendspin_client.group.clients = [Mock(client_id="hue"), Mock(client_id="speaker")]
+    bridge.provider = bridge.sendspin_server = Mock()
+    bridge.target = Mock(client_id="hue")
+    bridge.mass = Mock()
+    bridge.mass.create_task = asyncio.ensure_future
+    bridge.mass.players.get_protocol.side_effect = {"hue": Mock(), "speaker": player}.get
+    bridge.mass.players.get_active_queue.return_value.current_item.queue_item_id = "a"
+    bridge.mass.player_queues.get_item.return_value = item
+    bridge._follow_songs()
+    bridge._follow_songs()
+    assert analyzer.set_song.call_args.args[0] == "a"
+    analyzer.plan_handoff.assert_called_with("b", 5_000_000, 8_000_000)
+    task: Any = bridge._next_palette_task
+    await task
+    get_palette.assert_awaited_once()
+    analyzer.set_next_palette.assert_called_once_with("b", dict.fromkeys(names, (1, 2, 3)))
+    player.playback_session.upcoming_item.return_value = None
+    bridge._follow_songs()
+    analyzer.cancel_handoff.assert_called_once()
+
+
+def test_color_and_handoff_settings() -> None:
+    """Both settings are read, and a missing or unknown value is the default."""
+    show = settings.get_party_show(_config(party_colors="one", party_handoff=False))
+    assert (show.colors, show.handoff) == ("one", False)
+    show = settings.get_party_show(_config(party_colors="gone"))
+    assert (show.colors, show.handoff) == ("auto", True)
+    awesome = resolve_show(ShowSettings(colors="all", handoff=False, awesome=True), None)
+    assert (awesome.colors, awesome.handoff) == (2, True)
