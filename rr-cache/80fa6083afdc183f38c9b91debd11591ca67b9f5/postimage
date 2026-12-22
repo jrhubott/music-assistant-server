@@ -1,0 +1,71 @@
+{
+  "config_entries": {
+    "timezone": {
+      "label": "Timezone",
+      "description": "IANA timezone (e.g. Europe/Amsterdam) used to resolve the current time for stations."
+    },
+    "weather_city": {
+      "label": "Weather City",
+      "description": "City used to look up the weather forecast for stations that reference it."
+    },
+    "weather_country": {
+      "label": "Weather Country",
+      "description": "Country used to look up the weather forecast for stations that reference it."
+    },
+    "weather_provider": {
+      "label": "Weather Provider",
+      "description": "Service used to fetch the weather forecast for stations that reference it.",
+      "options": {
+        "open_meteo": "Open-Meteo",
+        "disabled": "Disabled"
+      }
+    },
+    "weather_timeout_seconds": {
+      "label": "Weather Request Timeout",
+      "description": "How long to wait for the weather provider to respond, in seconds, before giving up."
+    },
+    "voice_blend": {
+      "label": "Blend Voice With Music",
+      "description": "Bring the host in over the end of one song and carry it into the start of the next, like a radio DJ. Follows the crossfade of the player: with crossfade off, the host talks between the songs."
+    },
+    "voice_blend_seconds": {
+      "label": "Voice Blend Length",
+      "description": "How many seconds the host talks over each song at most. Set it to 0 to use the crossfade duration, which is also the longest blend possible. A short break uses at most half its length for the song that ends."
+    },
+    "voice_blend_whole_break": {
+      "label": "Keep Music Under Whole Break",
+      "description": "Keep the song that ends playing quietly under the host until the next song comes in, also when the break is longer than the crossfade. The host then starts earlier in the song. At most 45 seconds of the song are used, and never more than half of it."
+    },
+    "voice_blend_music_dip": {
+      "label": "Music Dip Under Voice",
+      "description": "How many decibels the music drops while the host talks over it. A higher value makes the voice stand out more."
+    },
+    "voice_blend_unknown_intro": {
+      "label": "Talk Over Unknown Intros",
+      "description": "How many seconds the host may talk over the start of a song when it is not known where the singing starts. Set it to 0 to never do so. Otherwise the host always stops before the singing."
+    },
+    "tts_loudness_boost": {
+      "label": "Voice Volume",
+      "description": "How loud the host is compared to the music, in decibels. 0 is as loud as the music, a lower value makes the host quieter and a higher value louder. A change applies from the next break. Only works while volume normalization is on."
+    }
+  },
+  "setup_flow": {
+    "user": {
+      "title": "Set up AI Radio",
+      "description": "Pick the AI engine that writes the moderator sections and the text-to-speech engine that voices them. Optionally set a weather location for stations that mention the weather."
+    },
+    "abort": {
+      "no_ai_engine": "AI Radio needs an AI engine. Set up a plugin that provides AI first, for example the Home Assistant plugin with an AI task entity.",
+      "no_tts_engine": "AI Radio needs a text-to-speech engine. Set up a plugin that provides text-to-speech first, for example the Home Assistant plugin with a TTS entity."
+    }
+  },
+  "errors": {
+    "ai_radio_no_ai_engine": "AI Radio cannot start because no AI engine is available. Set up a plugin that provides AI, for example the Home Assistant plugin with an AI task entity.",
+    "ai_radio_no_tts_engine": "AI Radio cannot start because no text-to-speech engine is available. Set up a plugin that provides text-to-speech, for example the Home Assistant plugin with a TTS entity.",
+    "ai_radio_dj_needs_playback_method": "The AI DJ can not talk over the intro of the next song with the current playback method of {0}. Pick \"Continuous stream\" as playback method in the settings of {0}.",
+    "ai_radio_dj_needs_leader_playback_method": "The AI DJ can not talk over the intro of the next song on {0} with the playback method of {1}, which leads it. Pick \"Continuous stream\" as playback method in the settings of {1}."
+  },
+  "manifest": {
+    "description": "Generate AI moderator sections for playlists and run dynamic radio-style queue generation. Open AI Radio from the main frontend navigation."
+  }
+}
