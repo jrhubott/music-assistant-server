@@ -13,8 +13,7 @@
         "feature/playlist-add-retries",
         "feature/ha-expose-default",
         "feature/radio-segue",
-        "feature/ai-radio-voice-blend",
-        "feature/ai-radio-dj-tools",
+        "feature/voice-over-mix",
         "feature/provider-account-names"
       ],
       "rebase_features": [],
@@ -27,8 +26,7 @@
         "feature/playlist-add-retries",
         "feature/ha-expose-default",
         "feature/radio-segue",
-        "feature/ai-radio-voice-blend",
-        "feature/ai-radio-dj-tools",
+        "feature/voice-over-mix",
         "feature/provider-account-names"
       ],
       "removed_features": [
