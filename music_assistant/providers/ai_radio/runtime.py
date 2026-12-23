@@ -28,13 +28,6 @@ from music_assistant_models.media_items import (
 )
 
 from music_assistant.controllers.player_queues.helpers import build_queue_item
-from music_assistant.controllers.streams.constants import (
-    ATTR_VOICE_BED,
-    ATTR_VOICE_DUCK_DB,
-    ATTR_VOICE_FADE_IN,
-    ATTR_VOICE_FADE_OUT,
-    ATTR_VOICE_LEAD_IN,
-)
 from music_assistant.controllers.webserver.helpers.auth_middleware import get_current_user
 from music_assistant.helpers.datetime import now, utc
 from music_assistant.helpers.json import json_dumps, json_loads
@@ -60,26 +53,15 @@ from .constants import (
     CONF_AI_ENGINE,
     CONF_TIMEZONE,
     CONF_TTS_ENGINE,
-    CONF_VOICE_BLEND,
-    CONF_VOICE_BLEND_FADE_IN,
-    CONF_VOICE_BLEND_FADE_OUT,
-    CONF_VOICE_BLEND_MUSIC_DIP,
-    CONF_VOICE_BLEND_SECONDS,
-    CONF_VOICE_BLEND_WHOLE_BREAK,
     CONF_WEATHER_CITY,
     CONF_WEATHER_COUNTRY,
     CONF_WEATHER_PROVIDER,
     CONF_WEATHER_TIMEOUT,
     DEFAULT_LLM_INSTRUCTIONS,
-    DEFAULT_VOICE_BLEND_FADE_IN,
-    DEFAULT_VOICE_BLEND_FADE_OUT,
-    DEFAULT_VOICE_BLEND_MUSIC_DIP,
-    DEFAULT_VOICE_BLEND_SECONDS,
     DEFAULT_WEATHER_PROVIDER,
     DEFAULT_WEATHER_TIMEOUT_SECONDS,
     DEFERRED_PLACEHOLDERS,
     FAHRENHEIT_COUNTRY_CODES,
-    SPEECH_CUE_INSTRUCTIONS,
     TTS_PRONUNCIATION_INSTRUCTIONS,
     VALID_WEB_SEARCH_MODES,
     WEATHER_PLACEHOLDER_TOKENS,
@@ -540,35 +522,7 @@ class AIRadioRuntimeMixin:
                 ATTR_SLOT_WHEN: section.when,
             }
         )
-        self._apply_voice_blend(queue_item)
         return queue_item
-
-    def _apply_voice_blend(self, queue_item: QueueItem) -> None:
-        """Set how a clip blends with the tracks around it, as the provider is configured."""
-        attributes = queue_item.extra_attributes
-        if not self.config.get_value(CONF_VOICE_BLEND):
-            for key in (
-                ATTR_VOICE_LEAD_IN,
-                ATTR_VOICE_DUCK_DB,
-                ATTR_VOICE_BED,
-                ATTR_VOICE_FADE_OUT,
-                ATTR_VOICE_FADE_IN,
-            ):
-                attributes.pop(key, None)
-            return
-        attributes[ATTR_VOICE_LEAD_IN] = coerce_int(
-            self.config.get_value(CONF_VOICE_BLEND_SECONDS), DEFAULT_VOICE_BLEND_SECONDS
-        )
-        attributes[ATTR_VOICE_BED] = bool(self.config.get_value(CONF_VOICE_BLEND_WHOLE_BREAK))
-        attributes[ATTR_VOICE_DUCK_DB] = coerce_int(
-            self.config.get_value(CONF_VOICE_BLEND_MUSIC_DIP), DEFAULT_VOICE_BLEND_MUSIC_DIP
-        )
-        attributes[ATTR_VOICE_FADE_OUT] = coerce_float(
-            self.config.get_value(CONF_VOICE_BLEND_FADE_OUT), DEFAULT_VOICE_BLEND_FADE_OUT
-        )
-        attributes[ATTR_VOICE_FADE_IN] = coerce_float(
-            self.config.get_value(CONF_VOICE_BLEND_FADE_IN), DEFAULT_VOICE_BLEND_FADE_IN
-        )
 
     @staticmethod
     def _ai_radio_cover_image_path() -> str:
@@ -945,30 +899,14 @@ class AIRadioRuntimeMixin:
         return mode
 
     async def _generate_text(
-        self,
-        instructions: str,
-        prompt: str,
-        web_mode: str,
-        language: str | None = None,
-        speech_cues: tuple[str, ...] = (),
+        self, instructions: str, prompt: str, web_mode: str, language: str | None = None
     ) -> str:
-        """
-        Generate one section text using the configured AI engine.
-
-        :param instructions: The personality and rules of the host.
-        :param prompt: What this section is about.
-        :param web_mode: Whether the engine may, must or must not search the web.
-        :param language: Locale to write in, None for that of the server.
-        :param speech_cues: Delivery cues the voice performs, empty when it has none.
-        """
+        """Generate one section text using the configured AI engine."""
         instructions = instructions.strip() or DEFAULT_LLM_INSTRUCTIONS
         query_parts: list[str] = []
         if instructions:
             query_parts.append(f"Program instructions:\n{instructions}")
         query_parts.append(f"Pronunciation rules:\n{TTS_PRONUNCIATION_INSTRUCTIONS}")
-        if speech_cues:
-            cues = ", ".join(f"[{cue}]" for cue in speech_cues)
-            query_parts.append(f"Delivery cues:\n{SPEECH_CUE_INSTRUCTIONS.format(cues=cues)}")
         # stated as a default so a station can still ask for another language in its instructions
         query_parts.append(
             "Unless the program instructions ask for another language, write the output "

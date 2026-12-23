@@ -13,31 +13,15 @@ from music_assistant.helpers.countries import get_country_codes
 from music_assistant.helpers.datetime import host_timezone_name
 
 from .constants import (
-    CONF_GUEST_REQUESTS,
     CONF_TIMEZONE,
     CONF_TTS_LOUDNESS_BOOST,
-    CONF_VOICE_BLEND,
-    CONF_VOICE_BLEND_FADE_IN,
-    CONF_VOICE_BLEND_FADE_OUT,
-    CONF_VOICE_BLEND_MUSIC_DIP,
-    CONF_VOICE_BLEND_SECONDS,
-    CONF_VOICE_BLEND_UNKNOWN_INTRO,
-    CONF_VOICE_BLEND_WHOLE_BREAK,
     CONF_WEATHER_CITY,
     CONF_WEATHER_COUNTRY,
     CONF_WEATHER_PROVIDER,
     CONF_WEATHER_TIMEOUT,
     DEFAULT_TTS_LOUDNESS_BOOST,
-    DEFAULT_VOICE_BLEND_FADE_IN,
-    DEFAULT_VOICE_BLEND_FADE_OUT,
-    DEFAULT_VOICE_BLEND_MUSIC_DIP,
-    DEFAULT_VOICE_BLEND_SECONDS,
-    DEFAULT_VOICE_BLEND_UNKNOWN_INTRO,
     DEFAULT_WEATHER_PROVIDER,
     DEFAULT_WEATHER_TIMEOUT_SECONDS,
-    MAX_VOICE_BLEND_FADE,
-    MAX_VOICE_BLEND_SECONDS,
-    TTS_LOUDNESS_BOOST_RANGE,
 )
 
 if TYPE_CHECKING:
@@ -81,58 +65,8 @@ async def get_config_entries(
             key=CONF_TTS_LOUDNESS_BOOST,
             type=ConfigEntryType.INTEGER,
             default_value=DEFAULT_TTS_LOUDNESS_BOOST,
-            range=TTS_LOUDNESS_BOOST_RANGE,
-        ),
-        ConfigEntry(
-            key=CONF_GUEST_REQUESTS,
-            type=ConfigEntryType.BOOLEAN,
-            default_value=False,
-        ),
-        ConfigEntry(
-            key=CONF_VOICE_BLEND,
-            type=ConfigEntryType.BOOLEAN,
-            default_value=True,
-        ),
-        ConfigEntry(
-            key=CONF_VOICE_BLEND_SECONDS,
-            type=ConfigEntryType.INTEGER,
-            default_value=DEFAULT_VOICE_BLEND_SECONDS,
-            range=(0, MAX_VOICE_BLEND_SECONDS),
-            depends_on=CONF_VOICE_BLEND,
-        ),
-        ConfigEntry(
-            key=CONF_VOICE_BLEND_WHOLE_BREAK,
-            type=ConfigEntryType.BOOLEAN,
-            default_value=False,
-            depends_on=CONF_VOICE_BLEND,
-        ),
-        ConfigEntry(
-            key=CONF_VOICE_BLEND_MUSIC_DIP,
-            type=ConfigEntryType.INTEGER,
-            default_value=DEFAULT_VOICE_BLEND_MUSIC_DIP,
-            range=(0, 24),
-            depends_on=CONF_VOICE_BLEND,
-        ),
-        *(
-            ConfigEntry(
-                key=key,
-                type=ConfigEntryType.FLOAT,
-                default_value=default,
-                range=(0, MAX_VOICE_BLEND_FADE),
-                step=0.5,
-                depends_on=CONF_VOICE_BLEND,
-            )
-            for key, default in (
-                (CONF_VOICE_BLEND_FADE_OUT, DEFAULT_VOICE_BLEND_FADE_OUT),
-                (CONF_VOICE_BLEND_FADE_IN, DEFAULT_VOICE_BLEND_FADE_IN),
-            )
-        ),
-        ConfigEntry(
-            key=CONF_VOICE_BLEND_UNKNOWN_INTRO,
-            type=ConfigEntryType.INTEGER,
-            default_value=DEFAULT_VOICE_BLEND_UNKNOWN_INTRO,
-            range=(0, 10),
-            depends_on=CONF_VOICE_BLEND,
+            range=(0, 6),
+            advanced=True,
         ),
     )
 
