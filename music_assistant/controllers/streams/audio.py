@@ -1039,6 +1039,9 @@ class StreamsAudio:
         # The speaker asks for the next item's url before the outgoing stream is done,
         # so without this the handoff is a race the fade loses.
         self._crossfade_pending: dict[str, tuple[str, asyncio.Event]] = {}
+        # queue_id -> (playback session, the items that started in it, oldest start first, each
+        # with whether it plays from its own start instead of from a fade into it)
+        self._item_starts: dict[str, tuple[str | None, dict[str, bool]]] = {}
         self._item_claims = ItemClaims(mass)
         self._radio = RadioStreams(mass, self.logger)
         self._smart_fades_mixer: SmartFadesMixer | None = None
@@ -2165,6 +2168,8 @@ class StreamsAudio:
             )
             await handover.close()
             handover = None
+        if start_ms is None:
+            self.note_item_start(queue_item, session_id, plain=handover is None)
         if not handover:
             self.logger.debug(
                 "No crossfade data available for queue %s (queue_item_id=%s)",
@@ -2371,6 +2376,15 @@ class StreamsAudio:
         # a fade needs enough of the outgoing track to overlap with; a holdback that
         # armed late (or not at all) leaves less than that
         min_fade_out_bytes = min_fade_out_size(crossfade_mode, pcm_format)
+        if next_queue_item is not None and self._started_before_its_fade(
+            queue_item, next_queue_item, session_id
+        ):
+            self.logger.info(
+                "Not fading into %s on queue %s: the player already started it",
+                next_queue_item.name,
+                queue.display_name,
+            )
+            next_queue_item = None
         # Claim the handoff the moment the next item is known, before the awaits that
         # size the fade: the speaker can ask for that item's url during them, and a
         # marker registered afterwards would arrive too late to be waited for.
@@ -3566,6 +3580,24 @@ class StreamsAudio:
             return True
         pending = self._crossfade_pending.get(queue_id)
         return pending is not None and pending[0] == queue_item_id
+
+    def note_item_start(
+        self, queue_item: QueueItem, session_id: str | None, *, plain: bool
+    ) -> None:
+        """
+        Record that a stream of a queue item starts, for the item before it to look up.
+
+        :param queue_item: The queue item, streamed from its start.
+        :param session_id: The playback session the stream belongs to.
+        :param plain: The item plays from its own start, no fade into it plays first.
+        """
+        queue_id = queue_item.queue_id
+        recorded_session, starts = self._item_starts.get(queue_id, (session_id, {}))
+        if recorded_session != session_id:
+            starts = {}
+        starts.pop(queue_item.queue_item_id, None)
+        starts[queue_item.queue_item_id] = plain
+        self._item_starts[queue_id] = (session_id, starts)
 
     def fade_pending(self, queue_id: str) -> bool:
         """Return whether an item of the queue has mixed, or is mixing, a fade into the next one."""
@@ -5026,6 +5058,27 @@ class StreamsAudio:
         if self._crossfade_pending.get(queue_id, (None, None))[1] is handoff:
             del self._crossfade_pending[queue_id]
 
+    def _started_before_its_fade(
+        self, queue_item: QueueItem, next_item: QueueItem, session_id: str | None
+    ) -> bool:
+        """
+        Return whether the player got the next item from its start while this one still streams.
+
+        A fade into it would then play its beginning a second time.
+
+        :param queue_item: The queue item that ends.
+        :param next_item: The item that follows it.
+        :param session_id: The playback session of the stream that ends.
+        """
+        recorded_session, starts = self._item_starts.get(queue_item.queue_id, (None, {}))
+        if recorded_session != session_id or not starts.get(next_item.queue_item_id):
+            return False
+        if queue_item.queue_item_id not in starts:
+            return True
+        # an older start is of the round before, on a queue that repeats
+        order = list(starts)
+        return order.index(next_item.queue_item_id) > order.index(queue_item.queue_item_id)
+
     async def _claim_crossfade_handover(
         self, queue: PlayerQueue, queue_item: QueueItem, session_id: str | None
     ) -> CrossfadeHandover | None:
@@ -5071,10 +5124,17 @@ class StreamsAudio:
             return None
         handoff = pending[1]
         realtime = queue_item.streamdetails is not None and queue_item.streamdetails.is_realtime
-        max_wait = REALTIME_CROSSFADE_HANDOFF_WAIT if realtime else CROSSFADE_HANDOFF_WAIT
+        max_wait: float | None = (
+            REALTIME_CROSSFADE_HANDOFF_WAIT if realtime else CROSSFADE_HANDOFF_WAIT
+        )
+        if ATTR_VOICE_LEAD_IN in queue_item.extra_attributes:
+            # the mix takes as long as the voice plays over the track, and the listener hears
+            # the voice in it already: starting it anew would repeat it. The stream that
+            # mixes releases the wait however it ends.
+            max_wait = None
         self.logger.debug(
-            "Waiting up to %.1fs for the fade into %s being mixed for queue %s",
-            max_wait,
+            "Waiting %s for the fade into %s being mixed for queue %s",
+            "until it ends" if max_wait is None else f"up to {max_wait:.1f}s",
             queue_item.name,
             queue.display_name,
         )
