@@ -1166,7 +1166,10 @@ async def test_the_incoming_item_waits_for_a_fade_still_being_mixed(
     )
     audio = StreamsAudio(MagicMock())
     queue = cast("Any", SimpleNamespace(queue_id="queue-1", display_name="Queue"))
-    item = cast("Any", SimpleNamespace(queue_item_id="next", name="Next", streamdetails=None))
+    item = cast(
+        "Any",
+        SimpleNamespace(queue_item_id="next", name="Next", streamdetails=None, extra_attributes={}),
+    )
 
     # nothing being mixed: the caller is told so straight away
     assert await audio._await_pending_crossfade(queue, item, "session-1") is None
@@ -1220,6 +1223,7 @@ async def test_a_realtime_item_waits_for_its_fade_within_the_speakers_patience(
             queue_item_id="next",
             name="Next",
             streamdetails=SimpleNamespace(is_realtime=True),
+            extra_attributes={},
         ),
     )
     audio._crossfade_pending["queue-1"] = ("next", asyncio.Event())

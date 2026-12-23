@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 from unittest.mock import AsyncMock
@@ -292,3 +293,63 @@ async def test_a_bed_is_not_held_with_crossfade_off(monkeypatch: pytest.MonkeyPa
     )
 
     assert len(output) == (2 * TRACK_SECONDS + 20 - TAIL_OVERLAP) * SAMPLE_SIZE
+
+
+def _item_streams(
+    monkeypatch: pytest.MonkeyPatch, clip_seconds: int = 20
+) -> tuple[StreamsAudio, list[SimpleNamespace]]:
+    """Build the show with a bed, for a player that asks for each item by itself."""
+    show = _bed_show(clip_seconds, TAIL_OVERLAP)
+    audio, _queue, mass = _show_audio(monkeypatch, *show[1:])
+    audio.select_pcm_format = AsyncMock(return_value=TEST_PCM_FORMAT)  # type: ignore[method-assign]
+    mass.player_queues.index_by_id.return_value = 1
+    return audio, list(show)
+
+
+async def test_a_voice_that_already_started_is_not_mixed_into_the_track(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A player that asks for the break before the track is read out hears the break once."""
+    audio, (first, clip, _second) = _item_streams(monkeypatch)
+    track = open_item_stream(audio, first, CrossfadeMode.STANDARD_CROSSFADE)
+    track_size = len(await anext(track))
+
+    # nothing is mixed yet, so the break plays from its start
+    clip_size = len(await drain_flow_stream(open_item_stream(audio, clip, CrossfadeMode.DISABLED)))
+    track_size += len(await drain_flow_stream(track))
+
+    assert clip_size == 20 * SAMPLE_SIZE
+    assert track_size == TRACK_SECONDS * SAMPLE_SIZE
+    cast("Any", audio.smart_fades_mixer.build).assert_not_awaited()
+    assert not audio.fade_pending("queue-1")
+
+
+async def test_a_voice_blends_again_when_the_queue_repeats(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A break that once started by itself still blends the next time its track plays."""
+    audio, (first, clip, _second) = _item_streams(monkeypatch)
+    await drain_flow_stream(open_item_stream(audio, clip, CrossfadeMode.DISABLED))
+
+    await drain_flow_stream(open_item_stream(audio, first, CrossfadeMode.STANDARD_CROSSFADE))
+
+    cast("Any", audio.smart_fades_mixer.build).assert_awaited_once()
+    assert audio.fade_into_pending("queue-1", clip.queue_item_id)
+
+
+async def test_a_voice_waits_as_long_as_its_mix_takes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A mix that plays out slower than the usual wait still ends in one break."""
+    monkeypatch.setattr("music_assistant.controllers.streams.audio.CROSSFADE_HANDOFF_WAIT", 0.01)
+    audio, (first, clip, _second) = _item_streams(monkeypatch)
+    track = open_item_stream(audio, first, CrossfadeMode.STANDARD_CROSSFADE)
+    while not audio.fade_pending("queue-1"):
+        await anext(track)
+
+    request = asyncio.create_task(
+        drain_flow_stream(open_item_stream(audio, clip, CrossfadeMode.DISABLED))
+    )
+    await asyncio.sleep(0.05)
+    await drain_flow_stream(track)
+
+    lead_in = cast("Any", audio.smart_fades_mixer.build).await_args_list[0].kwargs
+    assert len(await request) == 20 * SAMPLE_SIZE - lead_in["fade_in_bytes_len"]
