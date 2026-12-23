@@ -51,6 +51,7 @@ def test_optional_entries_use_the_advanced_flag_not_the_advanced_category() -> N
         "timezone",
         "weather_provider",
         "weather_timeout_seconds",
+        "tts_loudness_boost",
     }
 
 

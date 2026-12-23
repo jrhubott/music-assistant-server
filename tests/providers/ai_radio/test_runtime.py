@@ -15,11 +15,6 @@ import pytest
 from music_assistant_models.enums import ProviderFeature, ProviderType
 from music_assistant_models.errors import MediaNotFoundError, MusicAssistantError
 
-from music_assistant.controllers.streams.constants import (
-    ATTR_VOICE_BED,
-    ATTR_VOICE_DUCK_DB,
-    ATTR_VOICE_LEAD_IN,
-)
 from music_assistant.helpers.datetime import now as host_now
 from music_assistant.models.plugin import AIEngine, PluginProvider, TTSEngine
 from music_assistant.providers.ai_radio import runtime as runtime_module
@@ -1432,34 +1427,3 @@ async def test_fetch_source_tracks_refuses_a_source_its_user_may_not_play() -> N
 
     assert checked == ["kid"]
     assert read == []
-
-
-@pytest.mark.parametrize(
-    ("values", "expected"),
-    [
-        ({}, {}),
-        (
-            {
-                "voice_blend": True,
-                "voice_blend_seconds": 4,
-                "voice_blend_music_dip": 12,
-                "voice_blend_whole_break": True,
-            },
-            {ATTR_VOICE_LEAD_IN: 4, ATTR_VOICE_DUCK_DB: 12, ATTR_VOICE_BED: True},
-        ),
-    ],
-    ids=["off", "on"],
-)
-def test_the_voice_blend_settings_replace_what_a_clip_was_planned_with(
-    values: dict[str, Any], expected: dict[str, int]
-) -> None:
-    """A clip carries the blend as it is configured now, not as it was before."""
-    runtime = DummyRuntime()
-    runtime.config = cast("Any", StubConfig(values))
-    clip = SimpleNamespace(
-        extra_attributes={ATTR_VOICE_LEAD_IN: 1, ATTR_VOICE_DUCK_DB: 1, ATTR_VOICE_BED: False}
-    )
-
-    runtime._apply_voice_blend(cast("Any", clip))
-
-    assert clip.extra_attributes == expected

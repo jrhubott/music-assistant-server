@@ -13,7 +13,6 @@ from typing import TYPE_CHECKING, Any, cast
 
 from music_assistant_models.enums import (
     ContentType,
-    CrossfadeMode,
     PlaybackState,
     StreamType,
     VolumeNormalizationMode,
@@ -33,11 +32,7 @@ from music_assistant.constants import (
     CONF_VOLUME_NORMALIZATION_TARGET,
     CONF_VOLUME_NORMALIZATION_TRACKS,
 )
-from music_assistant.controllers.streams.constants import (
-    ATTR_VOICE_LEAD_IN,
-    VOICE_OVER_RAMP,
-    get_standard_crossfade_duration,
-)
+from music_assistant.controllers.streams.constants import VOICE_OVER_RAMP
 from music_assistant.helpers.audio import parse_ebur128_metrics
 from music_assistant.helpers.ffmpeg import get_ffmpeg_stream, tls_verify_args, user_agent_args
 from music_assistant.helpers.plugin_engines import resolve_ai_engine_setting
@@ -62,9 +57,7 @@ from .constants import (
     CONF_AI_ENGINE,
     CONF_TTS_ENGINE,
     CONF_TTS_LOUDNESS_BOOST,
-    CONF_VOICE_BLEND_UNKNOWN_INTRO,
     DEFAULT_TTS_LOUDNESS_BOOST,
-    DEFAULT_VOICE_BLEND_UNKNOWN_INTRO,
     DEFERRED_PLACEHOLDERS,
     FALLBACK_TRACK_SECONDS,
     LOUDNESS_GATE_LUFS,
@@ -137,8 +130,6 @@ class AIRadioRenderMixin:
         def get_setup_value(self, key: str, default: ConfigValueType = None) -> ConfigValueType:
             """Return a value collected by this provider's setup flow."""
 
-        def _apply_voice_blend(self, queue_item: QueueItem) -> None: ...
-
         def _pause_queue_dj(self, queue_id: str, failed_item_id: str) -> None:
             """Pause the queue DJ's breaks until the render cool-down is over."""
 
@@ -167,8 +158,6 @@ class AIRadioRenderMixin:
             )
             raise MediaNotFoundError(f"AI Radio clip {item_id} has no prompt to render")
 
-        # a clip planned before the settings changed blends as they are now
-        self._apply_voice_blend(queue_item)
         async with self._lock_for(item_id):
             media = await self._render_clip(queue_item, prompt, item_id)
             # planned here and never ahead: the plan loads the next track's stream details,
@@ -176,7 +165,6 @@ class AIRadioRenderMixin:
             tail_overlap = (
                 await self._plan_post(queue_item, item_id, media.duration)
                 if queue_item.extra_attributes.get(ATTR_ALLOW_POST)
-                or self._blend_seconds(queue_item) is not None
                 else None
             )
 
@@ -747,15 +735,7 @@ class AIRadioRenderMixin:
             self._post_skipped(loaded.name, "the item that plays next is not a track")
             return None
         next_item = loaded
-        blend_seconds = self._blend_seconds(queue_item)
         onset, reason = await self._resolve_vocal_onset(next_item)
-        if onset is None and blend_seconds is not None:
-            unknown_intro = coerce_int(
-                self.config.get_value(CONF_VOICE_BLEND_UNKNOWN_INTRO),
-                DEFAULT_VOICE_BLEND_UNKNOWN_INTRO,
-            )
-            if unknown_intro:
-                onset = unknown_intro + VOICE_OVER_RAMP
         if onset is None:
             self._post_skipped(next_item.name, reason)
             return None
@@ -765,14 +745,7 @@ class AIRadioRenderMixin:
                 next_item.name, f"vocal enters at {onset:.1f}s, too little instrumental intro"
             )
             return None
-        head = POST_MIN_HEAD_SECONDS
-        if blend_seconds is not None:
-            if not queue_item.extra_attributes.get(ATTR_ALLOW_POST):
-                window = min(window, blend_seconds)
-            if self.mass.player_queues.index_by_id(queue_item.queue_id, queue_item.queue_item_id):
-                # the start of the break goes to the track before it
-                head = max(head, min(blend_seconds, (clip_duration or 0) / 2))
-        overlap = min(window, (clip_duration or 0) - head)
+        overlap = min(window, (clip_duration or 0) - POST_MIN_HEAD_SECONDS)
         if overlap < POST_MIN_SECONDS:
             self._post_skipped(
                 next_item.name,
@@ -786,19 +759,6 @@ class AIRadioRenderMixin:
             onset,
         )
         return TailOverlap(duration=round(overlap, 3), next_queue_item_id=next_item.queue_item_id)
-
-    def _blend_seconds(self, queue_item: QueueItem) -> float | None:
-        """Return how long the clip may blend with a track, or None when it does not blend."""
-        wanted = queue_item.extra_attributes.get(ATTR_VOICE_LEAD_IN)
-        queue = self.mass.player_queues.get(queue_item.queue_id)
-        if (
-            wanted is None
-            or queue is None
-            or self.mass.streams.get_crossfade_mode(queue) == CrossfadeMode.DISABLED
-        ):
-            return None
-        crossfade = get_standard_crossfade_duration(self.mass)
-        return min(float(wanted) or crossfade, crossfade)
 
     async def _load_next_item(self, queue_item: QueueItem) -> tuple[QueueItem | None, str]:
         """Return the item the queue plays after the clip, loaded, or the reason it has none."""

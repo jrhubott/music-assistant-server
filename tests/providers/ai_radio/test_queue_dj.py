@@ -199,7 +199,6 @@ class DummyQueueDJ(
             "rick": {"id": "rick", "name": "Rick", "instructions": "x", "tts_engine": ""},
         }
         self._stations: dict[str, dict[str, Any]] = {}
-        self.config = cast("Any", StubConfig())
         self._sections: dict[str, dict[str, Any]] = {}
         self._armed_show_queues: dict[str, str] = {}
         self._show_library_ids: dict[str, str] = {}
