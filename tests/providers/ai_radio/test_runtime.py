@@ -15,13 +15,6 @@ import pytest
 from music_assistant_models.enums import ProviderFeature, ProviderType
 from music_assistant_models.errors import MediaNotFoundError, MusicAssistantError
 
-from music_assistant.controllers.streams.constants import (
-    ATTR_VOICE_BED,
-    ATTR_VOICE_DUCK_DB,
-    ATTR_VOICE_FADE_IN,
-    ATTR_VOICE_FADE_OUT,
-    ATTR_VOICE_LEAD_IN,
-)
 from music_assistant.helpers.datetime import now as host_now
 from music_assistant.models.plugin import AIEngine, PluginProvider, TTSEngine
 from music_assistant.providers.ai_radio import runtime as runtime_module
@@ -34,7 +27,6 @@ from music_assistant.providers.ai_radio.constants import (
     CONF_WEATHER_PROVIDER,
     TTS_PRONUNCIATION_INSTRUCTIONS,
 )
-from music_assistant.providers.ai_radio.helpers import soft_limit_text
 from music_assistant.providers.ai_radio.models import PlannedSection, Slot
 from music_assistant.providers.ai_radio.runtime import AIRadioRuntimeMixin
 
@@ -727,34 +719,6 @@ async def test_generate_text_always_states_the_pronunciation_rules(
     )
 
     assert TTS_PRONUNCIATION_INSTRUCTIONS in plugin.ai_query.await_args.args[0]
-
-
-@pytest.mark.parametrize("cues", [(), ("laughs", "short pause")])
-async def test_generate_text_offers_the_cues_a_voice_performs(cues: tuple[str, ...]) -> None:
-    """Only a voice that performs delivery cues has them written into its script."""
-    plugin = _create_ai_plugin("hass_1", "ai_task.default")
-    plugin.ai_query = AsyncMock(return_value="section text")
-    runtime = DummyRuntime({CONF_AI_ENGINE: "hass_1/ai_task.default"})
-    _set_runtime_mass(
-        runtime,
-        _create_engine_mass(
-            ProviderFeature.AI_QUERY, plugin, metadata=SimpleNamespace(locale="en_US")
-        ),
-    )
-
-    await runtime._generate_text(
-        instructions="", prompt="test prompt", web_mode="allow", speech_cues=cues
-    )
-
-    query = plugin.ai_query.await_args.args[0]
-    assert ("[laughs], [short pause]" in query) is bool(cues)
-
-
-def test_a_cut_off_cue_is_dropped() -> None:
-    """A script without a sentence end is never cut inside a delivery cue."""
-    assert soft_limit_text("one two three four five six seven [short pause] on", 10) == (
-        "one two three four five six seven"
-    )
 
 
 def test_resolve_placeholders_keeps_time_and_weather_deferred() -> None:
@@ -1463,48 +1427,3 @@ async def test_fetch_source_tracks_refuses_a_source_its_user_may_not_play() -> N
 
     assert checked == ["kid"]
     assert read == []
-
-
-@pytest.mark.parametrize(
-    ("values", "expected"),
-    [
-        ({}, {}),
-        (
-            {
-                "voice_blend": True,
-                "voice_blend_seconds": 4,
-                "voice_blend_music_dip": 12,
-                "voice_blend_whole_break": True,
-                "voice_blend_fade_out": 3.5,
-                "voice_blend_fade_in": 0,
-            },
-            {
-                ATTR_VOICE_LEAD_IN: 4,
-                ATTR_VOICE_DUCK_DB: 12,
-                ATTR_VOICE_BED: True,
-                ATTR_VOICE_FADE_OUT: 3.5,
-                ATTR_VOICE_FADE_IN: 0,
-            },
-        ),
-    ],
-    ids=["off", "on"],
-)
-def test_the_voice_blend_settings_replace_what_a_clip_was_planned_with(
-    values: dict[str, Any], expected: dict[str, int]
-) -> None:
-    """A clip carries the blend as it is configured now, not as it was before."""
-    runtime = DummyRuntime()
-    runtime.config = cast("Any", StubConfig(values))
-    clip = SimpleNamespace(
-        extra_attributes={
-            ATTR_VOICE_LEAD_IN: 1,
-            ATTR_VOICE_DUCK_DB: 1,
-            ATTR_VOICE_BED: False,
-            ATTR_VOICE_FADE_OUT: 1,
-            ATTR_VOICE_FADE_IN: 1,
-        }
-    )
-
-    runtime._apply_voice_blend(cast("Any", clip))
-
-    assert clip.extra_attributes == expected
