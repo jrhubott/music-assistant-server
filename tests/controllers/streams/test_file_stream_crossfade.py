@@ -48,10 +48,12 @@ from tests.controllers.streams.route_rig import (
     CrossfadeQueueRig,
     Download,
     decoded_crossfade_pair_rig,
+    follow_audio_processing,
     make_mixed_pair,
     make_seeded_tone,
     passthrough_encoding,
     pcm_samples,
+    reported_crossfade,
 )
 from tests.controllers.streams.transition_rig import (
     STANDARD_CROSSFADE_DURATION,
@@ -310,6 +312,18 @@ async def test_a_file_is_the_stream_of_a_plain_playthrough(rig: CrossfadeQueueRi
     # one pass per track made the stream, and one mix between them
     assert rig.passes == [None, None]
     assert rig.mixes.await_count == stream_rig.mixes.await_count == 1
+
+
+async def test_a_range_request_keeps_the_reported_crossfade_of_a_file(
+    rig: CrossfadeQueueRig,
+) -> None:
+    """A player that asks for a part of a file again does not reset its reported crossfade."""
+    manager = follow_audio_processing(rig)
+    await rig.fetch("a")
+
+    await rig.fetch("a", "bytes=0-99")
+
+    assert reported_crossfade(manager, "a") == CrossfadeMode.STANDARD_CROSSFADE
 
 
 async def test_the_mix_of_a_plain_playthrough_starts_a_crossfade_before_the_end(

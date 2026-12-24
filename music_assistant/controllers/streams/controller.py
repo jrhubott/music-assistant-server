@@ -2185,6 +2185,8 @@ class StreamsController(CoreController):
             pcm_format=file.pcm_format,
             overlay_enabled=False,
             session_id=session_id,
+            # its mix reports the crossfade once, and the player asks for many parts
+            keep_crossfade=file.mix is not None,
         )
         if await self._send_file_part(request, resp, file, part, queue_item, player) < part.stop:
             # the body stops short of the announced content length, and aiohttp relays
@@ -2589,6 +2591,8 @@ class StreamsController(CoreController):
             pcm_format=hls.pcm_format,
             overlay_enabled=False,
             session_id=session_id,
+            # its mix reports the crossfade once, and the player asks for many parts
+            keep_crossfade=hls.mix is not None,
         )
         try:
             segment = await hls.segment(
@@ -3315,6 +3319,8 @@ class StreamsController(CoreController):
         pcm_format: AudioFormat,
         overlay_enabled: bool,
         session_id: str | None = None,
+        *,
+        keep_crossfade: bool = False,
     ) -> None:
         """
         Store the shared processing context selected for a queue item.
@@ -3329,6 +3335,7 @@ class StreamsController(CoreController):
         :param pcm_format: Shared PCM format leaving queue processing.
         :param overlay_enabled: Whether an overlay is mixed into this stream.
         :param session_id: Queue session that owns processing-detail updates.
+        :param keep_crossfade: Whether a crossfade the audio layer reported before is kept.
         """
         if queue_item.streamdetails is None:
             return
@@ -3354,6 +3361,7 @@ class StreamsController(CoreController):
                 overlay_active=overlay_enabled,
             ),
             alters_audio=queue_item.streamdetails.fade_in,
+            keep_crossfade=keep_crossfade,
         )
 
     def _announcement_requires_content_length(
