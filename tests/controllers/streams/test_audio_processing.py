@@ -815,6 +815,46 @@ def test_context_refresh_preserves_runtime_normalization() -> None:
     assert chain.outputs[0].fidelity.bit_perfect is False
 
 
+@pytest.mark.parametrize(
+    ("keep_crossfade", "expected"),
+    [(True, CrossfadeMode.STANDARD_CROSSFADE), (False, CrossfadeMode.DISABLED)],
+)
+def test_context_refresh_keeps_the_reported_crossfade_on_request(
+    keep_crossfade: bool, expected: CrossfadeMode
+) -> None:
+    """A refresh for a later part of a stream does not erase the crossfade reported for it."""
+    manager, _mass, _queue_data, streamdetails, lossless_plan, _lossy_plan = _manager_context()
+    manager.update_output(
+        "player-1",
+        lossless_plan,
+        queue_id="queue-1",
+        session_id="session-1",
+        queue_item_id="item-1",
+    )
+
+    manager.update_item_context(
+        "queue-1",
+        "session-1",
+        "item-1",
+        AudioQueueProcessing(
+            pcm_format=lossless_plan.input_format,
+            crossfade_mode=CrossfadeMode.STANDARD_CROSSFADE,
+        ),
+    )
+
+    manager.update_item_context(
+        "queue-1",
+        "session-1",
+        "item-1",
+        AudioQueueProcessing(pcm_format=lossless_plan.input_format),
+        keep_crossfade=keep_crossfade,
+    )
+
+    chain = cast("AudioProcessingChain", streamdetails.audio_processing)
+    assert chain.queue_processing is not None
+    assert chain.queue_processing.crossfade_mode == expected
+
+
 def test_manager_rejects_superseded_and_cleared_sessions() -> None:
     """Late producers cannot update or recreate a replacement queue session."""
     manager, mass, queue_data, streamdetails, lossless_plan, _lossy_plan = _manager_context()
