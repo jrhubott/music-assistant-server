@@ -33,6 +33,7 @@ WIDEVINE_BASE_PATH = "/usr/local/bin/widevine_cdm"
 DECRYPT_CLIENT_ID_FILENAME = "client_id.bin"
 DECRYPT_PRIVATE_KEY_FILENAME = "private_key.pem"
 UNKNOWN_PLAYLIST_NAME = "Unknown Apple Music Playlist"
+UNKNOWN_PLAYLIST_OWNER = "me"
 # media types of the items whose artwork is stored as a token (see parse_artwork_image)
 ARTWORK_TOKEN_MEDIA_TYPES = frozenset(
     media_type.value
@@ -50,6 +51,9 @@ CONF_MUSIC_USER_MANUAL_TOKEN = "music_user_manual_token"  # noqa: S105 - config 
 CONF_MUSIC_USER_TOKEN_TIMESTAMP = "music_user_token_timestamp"  # noqa: S105 - config key
 CACHE_CATEGORY_DECRYPT_KEY = 1
 CACHE_CATEGORY_PURCHASE_ON_SALE = 2
+CACHE_CATEGORY_ACCOUNT_NAME = 3
+CACHE_KEY_ACCOUNT_NAME = "account_name"
+ACCOUNT_NAME_CACHE_EXPIRATION = 365 * 24 * 3600
 PURCHASE_ON_SALE_CACHE_EXPIRATION = 7 * 24 * 3600
 # cache key of the favourites marker at the last recorded song ratings
 FAVOURITES_MARKER_KEY = "library_favourites_marker"

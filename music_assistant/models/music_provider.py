@@ -2293,7 +2293,7 @@ class MusicProvider(MediaCatalogMixin, RecommendationsMixin, AudioStreamMixin, P
                             library_item = await self.mass.music.playlists.update_item_in_library(
                                 library_item.item_id, prov_item
                             )
-                        # the provider owns the playlist's name and its own images; the library
+                        # the provider owns the playlist's name, owner and images; the library
                         # item is written back (not the provider item) so locally added data,
                         # such as generated collages and genres, is kept
                         if update := self._playlist_with_provider_details(library_item, prov_item):
@@ -2633,7 +2633,7 @@ class MusicProvider(MediaCatalogMixin, RecommendationsMixin, AudioStreamMixin, P
         self, library_item: Playlist, prov_item: Playlist
     ) -> Playlist | None:
         """
-        Return the library playlist updated with the provider's name and images.
+        Return the library playlist updated with the provider's name, owner and images.
 
         Returns None when there is nothing to update.
 
@@ -2666,8 +2666,12 @@ class MusicProvider(MediaCatalogMixin, RecommendationsMixin, AudioStreamMixin, P
             library_item.translation_key,
             library_item.translation_params or None,
         )
-        if not naming_changed and not images_changed:
+        # a provider that names no owner does not clear the stored one
+        owner_changed = bool(prov_item.owner) and prov_item.owner != library_item.owner
+        if not naming_changed and not images_changed and not owner_changed:
             return None
+        if owner_changed:
+            library_item.owner = prov_item.owner
         library_item.name = prov_item.name
         library_item.sort_name = prov_item.sort_name
         library_item.translation_key = prov_item.translation_key
