@@ -365,6 +365,10 @@ class StandardCrossFade(SmartFade):
         logger: logging.Logger,
         crossfade_duration: float = 10.0,
         trailing_silence_bytes: int = 0,
+        *,
+        fadeout_curve: str = "qsin",
+        fadein_curve: str = "qsin",
+        limit_db: float | None = None,
     ) -> None:
         """
         Initialize StandardCrossFade.
@@ -373,10 +377,16 @@ class StandardCrossFade(SmartFade):
         :param crossfade_duration: Length of the crossfade overlap in seconds.
         :param trailing_silence_bytes: Trailing silence in the outgoing tail that
             ``apply()`` slices off before crossfading.
+        :param fadeout_curve: afade curve of the outgoing track over the overlap.
+        :param fadein_curve: afade curve of the incoming track over the overlap.
+        :param limit_db: Peak ceiling in dB the overlap is limited to; None leaves it unlimited.
         """
         super().__init__(logger)
         self.crossfade_duration = crossfade_duration
         self.trailing_silence_bytes = trailing_silence_bytes
+        self.fadeout_curve = fadeout_curve
+        self.fadein_curve = fadein_curve
+        self.limit_db = limit_db
         self.crossfade_size: int = 0
 
     def build(
@@ -409,7 +419,13 @@ class StandardCrossFade(SmartFade):
         # the streaming variant, so a fade-in that is still arriving (realtime
         # source) is blended and delivered as it comes in
         self.filters = [
-            StreamingCrossfadeFilter(logger=self.logger, crossfade_samples=crossfade_samples),
+            StreamingCrossfadeFilter(
+                logger=self.logger,
+                crossfade_samples=crossfade_samples,
+                fadeout_curve=self.fadeout_curve,
+                fadein_curve=self.fadein_curve,
+                limit_db=self.limit_db,
+            ),
         ]
 
     async def apply(

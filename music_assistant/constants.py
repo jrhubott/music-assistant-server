@@ -212,6 +212,8 @@ CONF_PLAYBACK_METHOD: Final[str] = "playback_method"
 CONF_LOG_LEVEL: Final[str] = "log_level"
 CONF_HIDE_GROUP_CHILDS: Final[str] = "hide_group_childs"
 CONF_CROSSFADE_DURATION: Final[str] = "crossfade_duration"
+CONF_CROSSFADE_STYLE: Final[str] = "crossfade_style"
+CONF_SEGUE_POINT: Final[str] = "segue_point"
 CONF_BIND_IP: Final[str] = "bind_ip"
 CONF_BIND_PORT: Final[str] = "bind_port"
 CONF_PUBLISH_IP: Final[str] = "publish_ip"
@@ -677,6 +679,47 @@ CONF_ENTRY_CROSSFADE_DURATION = ConfigEntry(
     category="crossfade",
     depends_on=CONF_CROSSFADE_MODE,
     depends_on_value=CrossfadeMode.STANDARD_CROSSFADE,
+)
+
+# How a standard crossfade joins two tracks: a fixed overlap where both sides fade, or a radio
+# style segue that starts the next track at full level once the outgoing one has gone quiet.
+CROSSFADE_STYLE_OVERLAP: Final[str] = "overlap"
+CROSSFADE_STYLE_RADIO_SEGUE: Final[str] = "radio_segue"
+CONF_ENTRY_CROSSFADE_STYLE = ConfigEntry(
+    key=CONF_CROSSFADE_STYLE,
+    type=ConfigEntryType.STRING,
+    options=[
+        ConfigValueOption(CROSSFADE_STYLE_OVERLAP),
+        ConfigValueOption(CROSSFADE_STYLE_RADIO_SEGUE),
+    ],
+    default_value=CROSSFADE_STYLE_OVERLAP,
+    category="crossfade",
+    depends_on=CONF_CROSSFADE_MODE,
+    depends_on_value=CrossfadeMode.STANDARD_CROSSFADE.value,
+)
+
+# How far below the outgoing track's own level its ending must fall before a radio segue
+# starts the next track; a smaller drop starts it earlier.
+SEGUE_POINT_EARLY: Final[str] = "early"
+SEGUE_POINT_NORMAL: Final[str] = "normal"
+SEGUE_POINT_LATE: Final[str] = "late"
+SEGUE_POINT_THRESHOLDS_DB: Final[dict[str, float]] = {
+    SEGUE_POINT_EARLY: -6.0,
+    SEGUE_POINT_NORMAL: -10.0,
+    SEGUE_POINT_LATE: -16.0,
+}
+CONF_ENTRY_SEGUE_POINT = ConfigEntry(
+    key=CONF_SEGUE_POINT,
+    type=ConfigEntryType.STRING,
+    options=[
+        ConfigValueOption(SEGUE_POINT_EARLY),
+        ConfigValueOption(SEGUE_POINT_NORMAL),
+        ConfigValueOption(SEGUE_POINT_LATE),
+    ],
+    default_value=SEGUE_POINT_NORMAL,
+    category="crossfade",
+    depends_on=CONF_CROSSFADE_STYLE,
+    depends_on_value=CROSSFADE_STYLE_RADIO_SEGUE,
 )
 
 
