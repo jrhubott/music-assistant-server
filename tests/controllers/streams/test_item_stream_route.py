@@ -186,6 +186,7 @@ async def test_the_processing_details_of_the_item_name_its_format(rig: SingleIte
         queue_item_id=ITEM_ID,
         queue_processing=AudioQueueProcessing(pcm_format=PCM_16),
         alters_audio=False,
+        keep_crossfade=False,
     )
 
 

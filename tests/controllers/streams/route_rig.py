@@ -36,6 +36,7 @@ from music_assistant.controllers.player_queues.state import PlayerQueueData
 from music_assistant.controllers.streams import controller as controller_mod
 from music_assistant.controllers.streams.audio import StreamsAudio
 from music_assistant.controllers.streams.audio_buffer import AudioBuffer
+from music_assistant.controllers.streams.audio_processing import AudioProcessingManager
 from music_assistant.controllers.streams.controller import StreamsController
 from music_assistant.controllers.streams.delivery import ItemDelivery
 from music_assistant.controllers.streams.file_stream import FileStream
@@ -770,6 +771,36 @@ def make_mixed_pair(
         "a": make_seeded_tone(seconds, 1, pcm_format),
         "b": make_seeded_tone(seconds, 2, pcm_format),
     }
+
+
+def follow_audio_processing(rig: CrossfadeQueueRig) -> AudioProcessingManager:
+    """
+    Let a rig keep the processing details of its tracks, and return what holds them.
+
+    :param rig: The rig.
+    """
+    mass = rig.ctrl.mass
+    manager = AudioProcessingManager(mass)
+    rig.ctrl.audio_processing = manager
+    mass.streams.audio_processing = manager
+    queue_data = mass.player_queues.queue_data_or_none.return_value
+    queue_data.session_id = SESSION_ID
+    queue_data.items = list(rig.items.values())
+    queue_data.queue.current_item = None
+    queue_data.queue.current_index = 0
+    return manager
+
+
+def reported_crossfade(manager: AudioProcessingManager, item_id: str) -> CrossfadeMode:
+    """
+    Return the crossfade clients are told a track plays with.
+
+    :param manager: What holds the processing details.
+    :param item_id: The queue item id of the track.
+    """
+    processing = manager._sessions[QUEUE_ID].items[item_id].queue_processing
+    assert processing is not None
+    return processing.crossfade_mode
 
 
 async def decoded_crossfade_pair_rig() -> CrossfadeQueueRig:
