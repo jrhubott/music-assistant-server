@@ -55,6 +55,7 @@ from music_assistant.constants import (
     CONF_ENTRY_SAMPLE_RATES,
     CONF_ENTRY_STEREO_SOURCES,
     CONF_ENTRY_TTS_PRE_ANNOUNCE,
+    CONF_EXPOSE_NEW_PLAYERS_TO_HA,
     CONF_EXPOSE_PLAYER_TO_HA,
     CONF_HIDE_IN_UI,
     CONF_ICON,
@@ -682,7 +683,13 @@ class PlayerConfigMixin:
         )
         default_conf_raw = default_conf.to_raw()
         default_conf_raw.pop("setup_data", None)
-        default_conf_raw["values"] = values or {}
+        default_conf_raw["values"] = dict(values or {})
+        # with the global setting off, a new player starts hidden from Home Assistant;
+        # with it on, the player keeps following the default of its protocol
+        if not self.mass.config.get_raw_core_config_value(
+            "players", CONF_EXPOSE_NEW_PLAYERS_TO_HA, True
+        ):
+            default_conf_raw["values"].setdefault(CONF_EXPOSE_PLAYER_TO_HA, False)
         self.set(f"{CONF_PLAYERS}/{player_id}", default_conf_raw)
 
     def create_protocol_record(

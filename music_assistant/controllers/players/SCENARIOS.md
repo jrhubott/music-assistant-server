@@ -67,6 +67,18 @@ A provider finds a device it has not seen before. A device is one player, whiche
 protocols are found first: the protocols of one device are tied together by what they report
 about it, such as its MAC address.
 
+### APPEAR-900 · With "Expose new players to Home Assistant" off, a new player starts hidden from it
+
+The user turns off "Expose new players to Home Assistant" in the player settings. Kitchen,
+which the server already had, stays in Home Assistant. The Sonos provider then finds the Den
+speaker: Den is a new player and Home Assistant does not get it until the user turns on
+"Expose this player to Home Assistant" for Den. With the setting on, a new player follows the
+default of its protocol, as before.
+
+- End-to-end: **possible with** a Home Assistant instance in the lab that runs the Music
+  Assistant integration.
+- Proven by: `tests/controllers/config/test_expose_new_players_to_ha.py::test_setting_off_keeps_existing_players`
+
 ### APPEAR-1 · A device found by its own provider is an available player with a queue
 
 The Sonos provider finds the Kitchen speaker. Clients see one new player, Kitchen: available,
