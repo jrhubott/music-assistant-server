@@ -15,10 +15,11 @@
         "feature/radio-segue",
         "feature/voice-over-mix",
         "feature/provider-account-names",
-        "feature/crossfade-label"
+        "feature/crossfade-label",
+        "feature/hide-unsupported-install"
       ],
       "rebase_features": [],
-      "test_command": "uv pip install --system --quiet --index-strategy unsafe-best-match . .[test] -r requirements_all.txt && LD_PRELOAD=libstdc++.so.6 pytest -p numpy -q -n logical --dist loadfile --max-worker-restart=0 tests/controllers/players tests/controllers/streams/test_live_source_codec.py tests/controllers/music/test_playlist_edits.py tests/controllers/music/test_playlist_sync.py tests/controllers/config/test_expose_new_players_to_ha.py tests/controllers/streams/smart_fades/test_radio_segue.py tests/controllers/streams/smart_fades/test_voice_lead_in_render.py tests/controllers/streams/test_voice_lead_in.py tests/controllers/streams/test_item_voice_over.py tests/controllers/streams/test_realtime_sources.py tests/controllers/streams/test_audio_processing.py tests/controllers/streams/test_file_stream_crossfade.py tests/controllers/streams/test_hls_route.py tests/controllers/streams/test_item_stream_route.py tests/providers/ai_radio tests/providers/airplay tests/providers/apple_music tests/providers/sendspin tests/providers/sync_group tests/providers/dlna tests/providers/sonos tests/providers/sonos_s1 tests/models"
+      "test_command": "uv pip install --system --quiet --index-strategy unsafe-best-match . .[test] -r requirements_all.txt && LD_PRELOAD=libstdc++.so.6 pytest -p numpy -q -n logical --dist loadfile --max-worker-restart=0 tests/core/test_server_base.py tests/controllers/players tests/controllers/streams/test_live_source_codec.py tests/controllers/music/test_playlist_edits.py tests/controllers/music/test_playlist_sync.py tests/controllers/config/test_expose_new_players_to_ha.py tests/controllers/streams/smart_fades/test_radio_segue.py tests/controllers/streams/smart_fades/test_voice_lead_in_render.py tests/controllers/streams/test_voice_lead_in.py tests/controllers/streams/test_item_voice_over.py tests/controllers/streams/test_realtime_sources.py tests/controllers/streams/test_audio_processing.py tests/controllers/streams/test_file_stream_crossfade.py tests/controllers/streams/test_hls_route.py tests/controllers/streams/test_item_stream_route.py tests/providers/ai_radio tests/providers/airplay tests/providers/apple_music tests/providers/sendspin tests/providers/sync_group tests/providers/dlna tests/providers/sonos tests/providers/sonos_s1 tests/models"
     },
     {
       "edge_branch": "stable",
@@ -29,7 +30,8 @@
         "feature/radio-segue",
         "feature/voice-over-mix",
         "feature/provider-account-names",
-        "feature/crossfade-label"
+        "feature/crossfade-label",
+        "feature/hide-unsupported-install"
       ],
       "removed_features": [
         "feature/party-kiosk-link",
@@ -39,7 +41,7 @@
         "feature/hue-party-modes"
       ],
       "rebase_features": [],
-      "test_command": "uv pip install --system --quiet --index-strategy unsafe-best-match . .[test] -r requirements_all.txt && LD_PRELOAD=libstdc++.so.6 pytest -p numpy -q -n logical --dist loadfile --max-worker-restart=0 tests/controllers/players tests/controllers/streams/test_live_source_codec.py tests/controllers/music/test_playlist_edits.py tests/controllers/music/test_playlist_sync.py tests/controllers/config/test_expose_new_players_to_ha.py tests/controllers/streams/smart_fades/test_radio_segue.py tests/controllers/streams/smart_fades/test_voice_lead_in_render.py tests/controllers/streams/test_voice_lead_in.py tests/controllers/streams/test_item_voice_over.py tests/controllers/streams/test_realtime_sources.py tests/controllers/streams/test_audio_processing.py tests/controllers/streams/test_file_stream_crossfade.py tests/controllers/streams/test_hls_route.py tests/controllers/streams/test_item_stream_route.py tests/providers/ai_radio tests/providers/airplay tests/providers/apple_music tests/providers/sendspin tests/providers/sync_group tests/providers/dlna tests/providers/sonos tests/providers/sonos_s1 tests/models"
+      "test_command": "uv pip install --system --quiet --index-strategy unsafe-best-match . .[test] -r requirements_all.txt && LD_PRELOAD=libstdc++.so.6 pytest -p numpy -q -n logical --dist loadfile --max-worker-restart=0 tests/core/test_server_base.py tests/controllers/players tests/controllers/streams/test_live_source_codec.py tests/controllers/music/test_playlist_edits.py tests/controllers/music/test_playlist_sync.py tests/controllers/config/test_expose_new_players_to_ha.py tests/controllers/streams/smart_fades/test_radio_segue.py tests/controllers/streams/smart_fades/test_voice_lead_in_render.py tests/controllers/streams/test_voice_lead_in.py tests/controllers/streams/test_item_voice_over.py tests/controllers/streams/test_realtime_sources.py tests/controllers/streams/test_audio_processing.py tests/controllers/streams/test_file_stream_crossfade.py tests/controllers/streams/test_hls_route.py tests/controllers/streams/test_item_stream_route.py tests/providers/ai_radio tests/providers/airplay tests/providers/apple_music tests/providers/sendspin tests/providers/sync_group tests/providers/dlna tests/providers/sonos tests/providers/sonos_s1 tests/models"
     }
   ]
 }
