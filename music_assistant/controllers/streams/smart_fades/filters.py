@@ -513,6 +513,8 @@ class VoiceOverMixFilter(Filter):
         logger: logging.Logger,
         overlap_seconds: float,
         ramp_seconds: float,
+        duck_depth: float = VOICE_OVER_DUCK_DEPTH,
+        ease_in_seconds: float = 0.0,
     ) -> None:
         """
         Initialize the voice over mix filter.
@@ -520,9 +522,14 @@ class VoiceOverMixFilter(Filter):
         :param overlap_seconds: How long the voice plays over the incoming track.
         :param ramp_seconds: How long the incoming track takes to return to full level
             once the overlap has ended.
+        :param duck_depth: Gain taken off the incoming track under the voice, from 0 to 1.
+        :param ease_in_seconds: How long the incoming track takes to rise to the ducked
+            level, 0 to start at that level.
         """
         self.overlap_seconds = overlap_seconds
         self.ramp_seconds = ramp_seconds
+        self.duck_depth = duck_depth
+        self.ease_in_seconds = ease_in_seconds
         super().__init__(logger)
 
     def apply(self, input_fadein_label: str, input_fadeout_label: str) -> list[str]:
@@ -531,8 +538,10 @@ class VoiceOverMixFilter(Filter):
         ramp = self.ramp_seconds
         # 1 - depth while the voice talks, a linear ramp back to 1 after it
         envelope = (
-            f"1-{VOICE_OVER_DUCK_DEPTH}*max(0\\,min(1\\,({overlap:.3f}+{ramp:.3f}-t)/{ramp:.3f}))"
+            f"1-{self.duck_depth:g}*max(0\\,min(1\\,({overlap:.3f}+{ramp:.3f}-t)/{ramp:.3f}))"
         )
+        if self.ease_in_seconds:
+            envelope = f"({envelope})*min(1\\,t/{self.ease_in_seconds:.3f})"
         fadein_chain = f"volume=eval=frame:volume='{envelope}'"
         # the final output stays unlabeled: this filter ends the chain
         return [
@@ -544,3 +553,61 @@ class VoiceOverMixFilter(Filter):
     def __repr__(self) -> str:
         """Return string representation of VoiceOverMixFilter."""
         return f"VoiceOverMix(overlap={self.overlap_seconds:.2f}s)"
+
+
+class VoiceLeadInFilter(Filter):
+    """
+    Mix a voice over the end of the outgoing track, which dips and fades out under it.
+
+    The outgoing stream dips to the ducked level right before the voice starts, holds it,
+    and fades to silence at the end of the overlap. The voice plays untouched.
+    """
+
+    output_fadeout_label: str = "voice_lead_in"
+    output_fadein_label: str = "voice_lead_in"
+
+    def __init__(
+        self,
+        logger: logging.Logger,
+        dip_samples: int,
+        dip_seconds: float,
+        overlap_seconds: float,
+        duck_depth: float = VOICE_OVER_DUCK_DEPTH,
+        fade_seconds: float | None = None,
+    ) -> None:
+        """
+        Initialize the voice lead-in filter.
+
+        :param dip_samples: Samples of the outgoing stream before the voice starts.
+        :param dip_seconds: The same in seconds; the outgoing track dips over it.
+        :param overlap_seconds: How long the voice plays over the outgoing track.
+        :param duck_depth: Gain taken off the outgoing track under the voice, from 0 to 1.
+        :param fade_seconds: How long the fade to silence at the end of the overlap takes,
+            at most half the overlap, which is also the default.
+        """
+        self.dip_samples = dip_samples
+        self.dip_seconds = dip_seconds
+        self.overlap_seconds = overlap_seconds
+        self.duck_depth = duck_depth
+        half = overlap_seconds / 2
+        # never shorter than a click-free cut
+        self.fade_seconds = half if fade_seconds is None else min(max(fade_seconds, 0.05), half)
+        super().__init__(logger)
+
+    def apply(self, input_fadein_label: str, input_fadeout_label: str) -> list[str]:
+        """Apply the dip and fade envelope, delay the voice, mix and limit."""
+        end = self.dip_seconds + self.overlap_seconds
+        fade = self.fade_seconds
+        dip = f"min(1\\,t/{self.dip_seconds:.3f})" if self.dip_samples else "1"
+        envelope = f"(1-{self.duck_depth:g}*{dip})*max(0\\,min(1\\,({end:.3f}-t)/{fade:.3f}))"
+        # the final output stays unlabeled: this filter ends the chain
+        return [
+            f"{input_fadeout_label}volume=eval=frame:volume='{envelope}'[voice_lead_in_out]",
+            f"{input_fadein_label}adelay=delays={self.dip_samples}S:all=1[voice_lead_in_in]",
+            "[voice_lead_in_out][voice_lead_in_in]amix=inputs=2:normalize=0,"
+            f"alimiter=limit={MIX_CEILING_DB}dB:level=false:latency=true",
+        ]
+
+    def __repr__(self) -> str:
+        """Return string representation of VoiceLeadInFilter."""
+        return f"VoiceLeadIn(overlap={self.overlap_seconds:.2f}s)"

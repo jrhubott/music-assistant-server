@@ -18,7 +18,7 @@ from dataclasses import dataclass, field, replace
 from enum import Enum, StrEnum
 from typing import TYPE_CHECKING
 
-from music_assistant.controllers.streams.smart_fades.filters import ShelfType
+from music_assistant.controllers.streams.smart_fades.filters import VOICE_OVER_DUCK_DEPTH, ShelfType
 from music_assistant.controllers.streams.smart_fades.helpers import db_ramp
 
 if TYPE_CHECKING:
@@ -127,6 +127,18 @@ class CrossfadeTimingInfo:
     crossfade_duration: float = 0.0
     fadein_trimmed_duration: float = 0.0
     post_crossfade_duration: float = 0.0
+
+
+@dataclass(frozen=True, slots=True)
+class VoiceOverStyle:
+    """How the music behaves under a voice that plays over it."""
+
+    # gain taken off the music under the voice, from 0 (none) to 1 (silent)
+    duck_depth: float = VOICE_OVER_DUCK_DEPTH
+    # seconds an incoming track takes to rise to the ducked level, 0 to start at it
+    ease_in_seconds: float = 0.0
+    # how long the outgoing track fades at the end of a lead-in, None for half of it
+    fade_out_seconds: float | None = None
 
 
 @dataclass(slots=True)
