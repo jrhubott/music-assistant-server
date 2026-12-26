@@ -611,7 +611,9 @@ class MusicAssistant:
             internal_url=self.webserver.base_url,
             external_url=self.webserver.external_url,
             has_remote_access=self.webserver.remote_access.is_enabled,
-            unsupported_install=self.unsupported_install,
+            # this fork is always a self-built install, so clients would warn about it forever;
+            # the log and the diagnostics report still tell
+            unsupported_install=False,
             unsupported_cpu=self.unsupported_cpu,
             homeassistant_addon=self.running_as_hass_addon,
             onboard_done=self.config.onboard_done,
