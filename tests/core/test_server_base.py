@@ -105,8 +105,9 @@ async def test_server_info(mass: MusicAssistant) -> None:
     assert server_info.internal_url == mass.webserver.base_url
     assert server_info.external_url is None
     assert server_info.has_remote_access is False
-    # the test environment is not the official release image
-    assert server_info.unsupported_install is True
+    # not the official release image, which clients are not told
+    assert mass.unsupported_install is True
+    assert server_info.unsupported_install is False
 
 
 async def test_server_info_reports_official_build(mass: MusicAssistant) -> None:
