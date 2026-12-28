@@ -133,6 +133,7 @@ class AudioProcessingManager:
         queue_processing: AudioQueueProcessing,
         *,
         alters_audio: bool = False,
+        keep_crossfade: bool = False,
     ) -> None:
         """
         Store shared processing selected for a queue item.
@@ -142,6 +143,7 @@ class AudioProcessingManager:
         :param queue_item_id: Queue item identifier.
         :param queue_processing: Effective shared processing.
         :param alters_audio: Whether an intentionally hidden transform alters samples.
+        :param keep_crossfade: Whether a crossfade mode stored for the item before is kept.
         """
         session = self._get_session(queue_id, session_id)
         if session is None:
@@ -157,7 +159,11 @@ class AudioProcessingManager:
                 previous.normalization if previous else queue_processing.normalization
             ),
             playback_speed=queue_processing.playback_speed,
-            crossfade_mode=queue_processing.crossfade_mode,
+            crossfade_mode=(
+                previous.crossfade_mode
+                if previous and keep_crossfade
+                else queue_processing.crossfade_mode
+            ),
             overlay_active=queue_processing.overlay_active,
         )
         item.alters_audio = alters_audio

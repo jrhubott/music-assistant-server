@@ -37,8 +37,10 @@ from tests.controllers.streams.route_rig import (
     SingleItemRig,
     answered_body,
     decode_fmp4,
+    follow_audio_processing,
     make_mixed_pair,
     make_tone,
+    reported_crossfade,
     serve_flac_as_hls,
     set_repeat,
 )
@@ -669,6 +671,28 @@ async def test_a_player_that_needs_short_segments_gets_them_of_every_source(
     assert _target_duration(playlist) == seconds
     second = rig.pcm_format.pcm_sample_size
     assert await decode_fmp4(init + segment) == rig.pcm[seconds * second : 2 * seconds * second]
+    await _release(rig.ctrl)
+
+
+async def test_the_segments_of_a_mixed_track_keep_its_reported_crossfade() -> None:
+    """A request for a later segment does not reset the crossfade the mix reported."""
+    rig = CrossfadeQueueRig(
+        make_mixed_pair(PCM_16, JOIN_SECONDS + 0.37),
+        output_format=FLAC_16,
+        pcm_format=PCM_16,
+        crossfade_mode=CrossfadeMode.STANDARD_CROSSFADE,
+    )
+    await rig.decode()
+    serve_flac_as_hls(rig.ctrl, rig.player)
+    manager = follow_audio_processing(rig)
+
+    playlist = answered_body(await _fetch(rig.ctrl, "index.m3u8", item_id="a")).decode()
+    for index in range(playlist.count(".m4s")):
+        await _fetch(rig.ctrl, f"{index}.m4s", item_id="a")
+    # the player fetches a segment again once the whole track was mixed
+    await _fetch(rig.ctrl, "0.m4s", item_id="a")
+
+    assert reported_crossfade(manager, "a") == CrossfadeMode.STANDARD_CROSSFADE
     await _release(rig.ctrl)
 
 
