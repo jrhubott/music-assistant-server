@@ -26,6 +26,8 @@ async def _loaded_app_token(stored: str | None, bundled: str) -> str | None:
     """Run the provider init with the given stored and bundled app tokens."""
     provider = object.__new__(AppleMusicProvider)
     setup_data = {CONF_MUSIC_APP_TOKEN: stored}
+    provider.config = Mock(instance_id="apple_music--test")
+    provider.mass = Mock(cache=Mock(get=AsyncMock(return_value=None)))
     provider.get_setup_value = Mock(side_effect=setup_data.get)  # type: ignore[method-assign]
     provider.api_client = Mock(get_user_storefront=AsyncMock(return_value="us"))
     provider.streaming_manager = Mock(initialize=AsyncMock())

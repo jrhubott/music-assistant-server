@@ -121,6 +121,18 @@ async def test_rename_and_new_cover_follow_the_provider(
     assert "old.jpg" not in {img.path for img in library_item.metadata.images or []}
 
 
+async def test_owner_follows_the_provider(playlists: PlaylistController) -> None:
+    """A new owner name reaches the library, and a missing one does not clear it."""
+    item_id = uuid4().hex
+    await _sync(playlists, _playlist(item_id, "Favorite Songs", owner="me"))
+
+    library_item = await _sync(playlists, _playlist(item_id, "Favorite Songs", owner="Jane Doe"))
+    assert library_item.owner == "Jane Doe"
+
+    library_item = await _sync(playlists, _playlist(item_id, "Favorite Songs", owner=""))
+    assert library_item.owner == "Jane Doe"
+
+
 async def test_locally_added_data_is_kept(playlists: PlaylistController) -> None:
     """A generated collage and the genres of the library item survive a rename and new cover."""
     item_id = uuid4().hex
