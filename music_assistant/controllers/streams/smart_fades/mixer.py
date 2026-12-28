@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, cast
 from music_assistant_models.enums import CrossfadeMode
 
 from music_assistant.controllers.streams.audio_analysis import SMART_FADES_ANALYSIS_DOMAIN
+from music_assistant.controllers.streams.constants import get_radio_segue_threshold
 from music_assistant.controllers.streams.smart_fades.fades import (
     SmartCrossFade,
     SmartFade,
@@ -18,7 +19,14 @@ from music_assistant.controllers.streams.smart_fades.fades import (
     StandardCrossFade,
     VoiceOverFade,
 )
+from music_assistant.controllers.streams.smart_fades.filters import MIX_CEILING_DB
 from music_assistant.controllers.streams.smart_fades.helpers import detect_effective_audio_end
+from music_assistant.controllers.streams.smart_fades.segue import (
+    MAX_LEAD_IN_SECONDS,
+    lead_in_seconds,
+    quiet_ending_seconds,
+    supports_level_measurement,
+)
 from music_assistant.controllers.streams.smart_fades.vocal import (
     PROTECTIVE_VOCAL_CONFIG,
     VocalMask,
@@ -36,6 +44,8 @@ if TYPE_CHECKING:
 
 # marks the end of the mix stream on the pump queue (a chunk is always bytes)
 _MIX_DONE = object()
+# a radio segue overlaps at least this long, so even a cold ending is joined without a click
+RADIO_SEGUE_MIN_OVERLAP = 0.1
 
 
 class SmartFadesMixer:
@@ -94,6 +104,17 @@ class SmartFadesMixer:
                 fade_in_bytes_len=fade_in_bytes_len,
                 pcm_format=pcm_format,
             )
+        if smart_fade is None and mode == CrossfadeMode.STANDARD_CROSSFADE:
+            segue_threshold_db = get_radio_segue_threshold(self.streams.mass)
+            if segue_threshold_db is not None:
+                smart_fade = await self._build_radio_segue(
+                    fade_in_streamdetails=fade_in_streamdetails,
+                    fade_out_data=fade_out_data,
+                    fade_in_bytes_len=fade_in_bytes_len,
+                    pcm_format=pcm_format,
+                    max_overlap=standard_crossfade_duration,
+                    threshold_db=segue_threshold_db,
+                )
         if smart_fade is None:
             smart_fade = await self._build_standard_crossfade(
                 fade_out_data=fade_out_data,
@@ -153,6 +174,104 @@ class SmartFadesMixer:
                 pump_task.cancel()
             with suppress(asyncio.CancelledError):
                 await pump_task
+
+    async def _build_radio_segue(
+        self,
+        fade_in_streamdetails: StreamDetails,
+        fade_out_data: bytes,
+        fade_in_bytes_len: int,
+        pcm_format: AudioFormat,
+        max_overlap: float,
+        threshold_db: float,
+    ) -> StandardCrossFade | None:
+        """
+        Build a radio segue: the next track starts at full level once the outgoing one is quiet.
+
+        Returns ``None`` when the levels can not be measured, so the caller falls back to
+        the plain standard crossfade.
+
+        :param fade_in_streamdetails: Stream details for the incoming track.
+        :param fade_out_data: PCM buffer of the outgoing track's tail.
+        :param fade_in_bytes_len: Expected length in bytes of the fade-in input.
+        :param pcm_format: Audio format of both input buffers.
+        :param max_overlap: The longest overlap in seconds.
+        :param threshold_db: How far below its own level the outgoing track counts as quiet.
+        """
+        if not supports_level_measurement(pcm_format):
+            return None
+        sample_size = pcm_format.pcm_sample_size
+        try:
+            usable = align_audio_to_frame_boundary(
+                await strip_silence(fade_out_data, pcm_format=pcm_format, reverse=True),
+                pcm_format,
+            )
+            usable_len = len(usable)
+            quiet = await asyncio.to_thread(
+                quiet_ending_seconds, fade_out_data[:usable_len], pcm_format, threshold_db
+            )
+            lead_in = await self._incoming_lead_in_seconds(fade_in_streamdetails)
+        except Exception as err:  # noqa: BLE001 - a failed measurement falls back to the plain crossfade
+            self.logger.warning("Measuring the radio segue failed: %s", err)
+            return None
+        usable_seconds = usable_len / sample_size
+        room = min(float(max_overlap), usable_seconds, fade_in_bytes_len / sample_size)
+        # start the incoming track early by its own leading silence, so its audio
+        # begins where the outgoing track went quiet
+        overlap = min(quiet + lead_in, room)
+        fadeout_curve = "nofade"
+        if overlap < RADIO_SEGUE_MIN_OVERLAP:
+            overlap = min(RADIO_SEGUE_MIN_OVERLAP, room)
+            fadeout_curve = "qsin"
+        elif quiet > overlap:
+            # the quiet ending runs longer than the overlap: fade it rather than let it
+            # play on under the next track
+            fadeout_curve = "qsin"
+        smart_fade = StandardCrossFade(
+            logger=self.logger,
+            crossfade_duration=overlap,
+            trailing_silence_bytes=len(fade_out_data) - usable_len,
+            fadeout_curve=fadeout_curve,
+            fadein_curve="nofade",
+            limit_db=MIX_CEILING_DB,
+        )
+        smart_fade.build(usable_len, fade_in_bytes_len, pcm_format)
+        self.logger.debug(
+            "Built radio segue: tail=%.2fs silence=%.2fs quiet_ending=%.2fs lead_in=%.2fs "
+            "threshold=%.0fdB overlap=%.2fs fade_out=%s",
+            len(fade_out_data) / sample_size,
+            (len(fade_out_data) - usable_len) / sample_size,
+            quiet,
+            lead_in,
+            threshold_db,
+            smart_fade.timing_info.crossfade_duration,
+            fadeout_curve,
+        )
+        return smart_fade
+
+    async def _incoming_lead_in_seconds(self, streamdetails: StreamDetails) -> float:
+        """
+        Return the leading silence of the incoming track from its prepared buffer, in seconds.
+
+        Returns 0 when the start of the track is not in the buffer yet.
+
+        :param streamdetails: Stream details for the incoming track.
+        """
+        audio_buffer = streamdetails.buffer
+        if (
+            audio_buffer is None
+            or streamdetails.seek_position
+            or not audio_buffer.is_playable
+            or audio_buffer.first_buffered_chunk != 0
+            or not supports_level_measurement(audio_buffer.pcm_format)
+        ):
+            return 0.0
+        chunk_count = min(audio_buffer.seconds_available, math.ceil(MAX_LEAD_IN_SECONDS))
+        head = bytearray()
+        for chunk_number in range(chunk_count):
+            head += await audio_buffer.read_chunk_for_analysis(chunk_number)
+        if not head:
+            return 0.0
+        return await asyncio.to_thread(lead_in_seconds, bytes(head), audio_buffer.pcm_format)
 
     async def _build_standard_crossfade(
         self,

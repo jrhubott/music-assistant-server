@@ -36,9 +36,26 @@
       "label": "Enable crossfade by default",
       "description": "Each queue's player controls can still turn it on or off individually. A player whose playback method can not crossfade plays without it."
     },
+    "crossfade_style": {
+      "label": "Standard crossfade style",
+      "description": "Overlap fades both tracks together for the crossfade duration. Radio segue works like a radio station: the next track starts at full volume as soon as the current one has gone quiet, so a track that ends cold is followed almost straight away and a long fade-out plays on under the next track.",
+      "options": {
+        "overlap": "Overlap",
+        "radio_segue": "Radio segue"
+      }
+    },
+    "segue_point": {
+      "label": "Segue point",
+      "description": "How quiet the ending of a track must get before the radio segue starts the next one. Early starts it sooner, late lets more of the ending play on its own.",
+      "options": {
+        "early": "Early",
+        "normal": "Normal",
+        "late": "Late"
+      }
+    },
     "crossfade_duration": {
       "label": "Standard crossfade duration (seconds)",
-      "description": "How long the standard crossfade overlaps the end of one track with the start of the next."
+      "description": "How long the standard crossfade overlaps the end of one track with the start of the next. With the radio segue style this is the longest overlap; a quiet ending shorter than this overlaps less."
     },
     "crossfade_mode": {
       "label": "Crossfade mode",
