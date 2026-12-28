@@ -58,6 +58,10 @@ class AIEngine(PluginEngine):
 class TTSEngine(PluginEngine):
     """An engine that renders speech, invoked through ``PluginProvider.get_tts_message``."""
 
+    # delivery cues the engine performs when the text holds them in square brackets, such as
+    # "laughs" for "[laughs]". Empty for an engine that would read such a cue out loud
+    speech_cues: tuple[str, ...] = ()
+
 
 @dataclass(kw_only=True)
 class ImageEngine(PluginEngine):

@@ -8,19 +8,24 @@ from collections.abc import AsyncGenerator
 from contextlib import aclosing, suppress
 from typing import TYPE_CHECKING, cast
 
-from music_assistant_models.enums import CrossfadeMode
+from music_assistant_models.enums import CrossfadeMode, MediaType
 
 from music_assistant.controllers.streams.audio_analysis import SMART_FADES_ANALYSIS_DOMAIN
-from music_assistant.controllers.streams.constants import get_radio_segue_threshold
+from music_assistant.controllers.streams.constants import (
+    MIN_VOICE_OVER_DURATION,
+    get_radio_segue_threshold,
+)
 from music_assistant.controllers.streams.smart_fades.fades import (
     SmartCrossFade,
     SmartFade,
     SmartFadeNotApplicable,
     StandardCrossFade,
+    VoiceLeadInFade,
     VoiceOverFade,
 )
 from music_assistant.controllers.streams.smart_fades.filters import MIX_CEILING_DB
 from music_assistant.controllers.streams.smart_fades.helpers import detect_effective_audio_end
+from music_assistant.controllers.streams.smart_fades.models import VoiceOverStyle
 from music_assistant.controllers.streams.smart_fades.segue import (
     MAX_LEAD_IN_SECONDS,
     lead_in_seconds,
@@ -65,6 +70,7 @@ class SmartFadesMixer:
         mode: CrossfadeMode,
         fade_out_data: bytes,
         fade_in_bytes_len: int,
+        voice_style: VoiceOverStyle | None = None,
     ) -> SmartFade:
         """
         Pick the SmartFade implementation, prime its filters, and return it.
@@ -81,10 +87,15 @@ class SmartFadesMixer:
         :param mode: Smart fades mode (SMART_CROSSFADE, STANDARD_CROSSFADE or VOICE_OVER).
         :param fade_out_data: PCM buffer of the outgoing track's tail.
         :param fade_in_bytes_len: Expected length in bytes of the fade-in input.
+        :param voice_style: How the music behaves under the voice of a voice over.
         """
         if mode == CrossfadeMode.VOICE_OVER:
+            if fade_in_streamdetails.media_type == MediaType.SOUND_EFFECT:
+                return await self._build_voice_lead_in(
+                    fade_out_data, fade_in_bytes_len, pcm_format, voice_style
+                )
             # a declared transition: played as declared, never planned or degraded
-            voice_over = VoiceOverFade(logger=self.logger)
+            voice_over = VoiceOverFade(logger=self.logger, style=voice_style)
             voice_over.build(len(fade_out_data), fade_in_bytes_len, pcm_format)
             self.logger.debug(
                 "Built voice over: tail=%.2fs fade_in=%.2fs overlap=%.2fs",
@@ -272,6 +283,46 @@ class SmartFadesMixer:
         if not head:
             return 0.0
         return await asyncio.to_thread(lead_in_seconds, bytes(head), audio_buffer.pcm_format)
+
+    async def _build_voice_lead_in(
+        self,
+        fade_out_data: bytes,
+        fade_in_bytes_len: int,
+        pcm_format: AudioFormat,
+        voice_style: VoiceOverStyle | None,
+    ) -> VoiceLeadInFade:
+        """
+        Build the fade of a voice that starts over the end of the outgoing track.
+
+        :param fade_out_data: PCM buffer of the outgoing track's tail.
+        :param fade_in_bytes_len: Expected length in bytes of the voice's part.
+        :param pcm_format: Audio format of both input buffers.
+        :param voice_style: How the music behaves under the voice.
+        """
+        usable = len(fade_out_data)
+        try:
+            stripped = align_audio_to_frame_boundary(
+                await strip_silence(fade_out_data, pcm_format=pcm_format, reverse=True),
+                pcm_format,
+            )
+            # a tail that is all but silent has no music left to come in over
+            if len(stripped) >= MIN_VOICE_OVER_DURATION * pcm_format.pcm_sample_size:
+                usable = len(stripped)
+        except Exception as err:  # noqa: BLE001 - the voice then also overlaps the silence
+            self.logger.warning("Measuring trailing silence failed: %s", err)
+        lead_in = VoiceLeadInFade(
+            logger=self.logger,
+            style=voice_style,
+            trailing_silence_bytes=len(fade_out_data) - usable,
+        )
+        lead_in.build(usable, fade_in_bytes_len, pcm_format)
+        self.logger.debug(
+            "Built voice lead-in: tail=%.2fs silence=%.2fs overlap=%.2fs",
+            len(fade_out_data) / pcm_format.pcm_sample_size,
+            (len(fade_out_data) - usable) / pcm_format.pcm_sample_size,
+            lead_in.timing_info.crossfade_duration,
+        )
+        return lead_in
 
     async def _build_standard_crossfade(
         self,
