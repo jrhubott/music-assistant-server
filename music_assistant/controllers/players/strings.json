@@ -4,6 +4,10 @@
       "label": "Volume step size (0 = automatic)",
       "description": "How much the volume changes per step when using volume up/down commands, for example within the web interface by using the scroll wheel, tapping the ends of a volume slider or when using Home Assistant to issue a volume up or down command.\n\nLeave at 0 for automatic steps, which are smaller near the ends of the range."
     },
+    "expose_new_players_to_ha": {
+      "label": "Expose new players to Home Assistant",
+      "description": "Whether a player that Music Assistant finds from now on shows up in the Home Assistant integration.\n\nTurn this off to choose per player which ones Home Assistant gets. Players you already have keep their own setting, which you change in the settings of each player."
+    },
     "announce_tts_engine": {
       "label": "Announcement text-to-speech engine",
       "description": "The engine used to speak an announcement that is sent as a text message instead of an audio link. Unless you pick one, it uses the default text-to-speech engine from the AI settings.",
