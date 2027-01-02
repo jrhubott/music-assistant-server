@@ -172,13 +172,22 @@ async def test_series_are_parsed_from_the_library_listing(helper: AudibleHelper)
 
 
 def _audible_get(
-    library: list[dict[str, Any]], positions: dict[str, tuple[int, datetime | None]]
+    library: list[dict[str, Any]], positions: dict[str, tuple[int, datetime | None]] | None
 ) -> AsyncMock:
-    """Return a mock of the Audible client's get for a library and its last heard positions."""
+    """Return a mock of the Audible client's get, whose position lookup fails without positions."""
 
     async def get(path: str, **kwargs: Any) -> dict[str, Any]:
         if path == "library":
             return {"items": library if kwargs["page"] == 1 else []}
+        if path.startswith("catalog/products/"):
+            # the catalogue knows nothing about the progress of the user
+            progress = ("is_finished", "percent_complete")
+            return {"product": {k: v for k, v in library[0].items() if k not in progress}}
+        if path.startswith("library/"):
+            # Audible does not find the episodes of a podcast in the library
+            raise _status_error(audible.exceptions.NotFoundError, 404)
+        if positions is None:
+            raise audible.exceptions.NotResponding
         return {
             "asin_last_position_heard_annots": [
                 {
@@ -445,6 +454,136 @@ async def test_second_listen_after_finishing_in_music_assistant(
     (book,) = [book async for book in helper.get_library()]
 
     assert (book.fully_played, book.resume_position_ms) == (False, 600000)
+
+
+async def test_episode_list_looks_up_a_finished_episode_once(
+    helper: AudibleHelper, audible_client_mock: AsyncMock, music_mass: MusicAssistant
+) -> None:
+    """The episodes show the progress from the Audible app, with few requests."""
+    await music_mass.cache._setup_database()
+    helper.mass = music_mass
+    helper.get_podcast = AsyncMock(return_value=None)  # type: ignore[method-assign]
+    heard_at = datetime(2027, 1, 1, 10, tzinfo=UTC)
+    audible_client_mock.get = _audible_get(
+        [
+            _library_item("started", percent_complete=10),
+            _library_item("finished", is_finished=True),
+            _library_item("unheard"),
+        ],
+        {"started": (600, heard_at), "finished": (5990, heard_at)},
+    )
+
+    for _ in range(2):
+        episodes = [episode async for episode in helper.get_podcast_episodes("podcast_1")]
+        assert [
+            (x.item_id, x.fully_played, x.resume_position_ms, x.resume_position_timestamp)
+            for x in episodes
+        ] == [
+            ("started", False, 600000, heard_at),
+            ("finished", True, None, heard_at),
+            ("unheard", None, None, None),
+        ]
+
+    lookups = [call.kwargs.get("asins") for call in audible_client_mock.get.await_args_list]
+    assert [x for x in lookups if x] == ["started,finished", "started"]
+
+
+@pytest.mark.parametrize(
+    ("positions", "looked_up_again"),
+    [(None, True), ({}, False)],
+    ids=["lookup-failed", "no-position"],
+)
+async def test_finished_episode_without_a_position_is_played(
+    helper: AudibleHelper,
+    audible_client_mock: AsyncMock,
+    music_mass: MusicAssistant,
+    positions: dict[str, tuple[int, datetime | None]] | None,
+    looked_up_again: bool,
+) -> None:
+    """A finished episode is played unless it was reset, only a failed lookup is repeated."""
+    await music_mass.cache._setup_database()
+    helper.mass = music_mass
+    helper.get_podcast = AsyncMock(return_value=None)  # type: ignore[method-assign]
+    await helper.remember_progress_reset("reset")
+    items = [_library_item("finished", is_finished=True), _library_item("reset", is_finished=True)]
+    audible_client_mock.get = _audible_get(items, positions)
+
+    episodes = [episode async for episode in helper.get_podcast_episodes("podcast_1")]
+    assert [x.fully_played for x in episodes] == [True, None]
+    assert episodes[0].resume_position_timestamp is None
+
+    heard_at = datetime(2027, 1, 1, 10, tzinfo=UTC)
+    audible_client_mock.get = _audible_get(items, {"finished": (5990, heard_at)})
+    episodes = [episode async for episode in helper.get_podcast_episodes("podcast_1")]
+    assert episodes[0].fully_played is True
+    assert (episodes[0].resume_position_timestamp == heard_at) is looked_up_again
+
+
+@pytest.mark.parametrize(
+    ("progress", "position", "expected"),
+    [({"percent_complete": 0}, 20, (False, 20000)), ({"is_finished": True}, 600, (True, 0))],
+    ids=["started", "finished"],
+)
+async def test_episode_starts_where_audible_left_off(
+    provider: Audibleprovider,
+    helper: AudibleHelper,
+    audible_client_mock: AsyncMock,
+    music_mass: MusicAssistant,
+    progress: dict[str, Any],
+    position: int,
+    expected: tuple[bool, int],
+) -> None:
+    """An episode resumes, or starts over when finished, until it is marked as unplayed."""
+    await music_mass.cache._setup_database()
+    provider.mass = helper.mass = music_mass
+    provider.helper = helper
+    helper._acr_cache[("episode_1", MediaType.PODCAST_EPISODE)] = "acr"
+    heard_at = datetime(2027, 1, 1, 10, tzinfo=UTC)
+    audible_client_mock.get = _audible_get(
+        [_library_item("episode_1", **progress)], {"episode_1": (position, heard_at)}
+    )
+
+    helper.get_podcast = AsyncMock(return_value=None)  # type: ignore[method-assign]
+    (episode,) = [episode async for episode in provider.get_podcast_episodes("podcast_1")]
+    resume_position = await provider.get_resume_position("episode_1", MediaType.PODCAST_EPISODE)
+    assert resume_position == (*expected, heard_at)
+
+    await provider.on_played(MediaType.PODCAST_EPISODE, "episode_1", False, 0, episode)
+    assert audible_client_mock.put.await_args.kwargs["body"]["position_ms"] == 0
+    with pytest.raises(NotImplementedError):
+        await provider.get_resume_position("episode_1", MediaType.PODCAST_EPISODE)
+
+    # without an answer, Music Assistant uses its own position
+    audible_client_mock.get = AsyncMock(side_effect=audible.exceptions.NotResponding)
+    with pytest.raises(NotImplementedError):
+        await provider.get_resume_position("episode_1", MediaType.PODCAST_EPISODE)
+
+
+async def test_episode_heard_again_after_finishing_in_music_assistant(
+    provider: Audibleprovider,
+    helper: AudibleHelper,
+    audible_client_mock: AsyncMock,
+    music_mass: MusicAssistant,
+) -> None:
+    """An episode finished in Music Assistant resumes after a second listen in the app."""
+    await music_mass.cache._setup_database()
+    provider.mass = helper.mass = music_mass
+    provider.helper = helper
+    helper._acr_cache[("episode_1", MediaType.PODCAST_EPISODE)] = "acr"
+    heard_at = datetime.now(UTC) + timedelta(minutes=10)
+    audible_client_mock.get = _audible_get(
+        [_library_item("episode_1")], {"episode_1": (600, heard_at)}
+    )
+    episode = helper._parse_podcast_episode(_library_item("episode_1"), None, 1)
+
+    await provider.on_played(MediaType.PODCAST_EPISODE, "episode_1", True, 6000, episode)
+
+    for _ in range(2):
+        resume_position = await provider.get_resume_position("episode_1", MediaType.PODCAST_EPISODE)
+        assert resume_position == (False, 600000, heard_at)
+    # only the position is asked for every time
+    paths = [call.args[0] for call in audible_client_mock.get.await_args_list]
+    assert paths.count("catalog/products/episode_1") == 1
 
 
 async def test_listening_to_a_book_that_was_marked_as_finished_unheard(
@@ -1039,6 +1178,32 @@ async def test_get_library_podcasts_includes_legacy_periodicals(helper: AudibleH
         podcasts = [podcast async for podcast in helper.get_library_podcasts()]
 
     assert [podcast.item_id for podcast in podcasts] == ["P1", "P2"]
+
+
+async def test_single_episode_knows_its_podcast(
+    helper: AudibleHelper, audible_client_mock: AsyncMock
+) -> None:
+    """An episode is found by its id and linked to its podcast, not to the season."""
+    parents = [("season_1", "PodcastSeason"), ("podcast_1", "PodcastParent")]
+    relationships = [
+        {
+            "asin": asin,
+            "content_delivery_type": delivery_type,
+            "relationship_to_product": "parent",
+            "relationship_type": "episode",
+        }
+        for asin, delivery_type in parents
+    ]
+    audible_client_mock.get = _audible_get(
+        [_library_item("episode_1", relationships=relationships)], {}
+    )
+
+    episode = await helper.get_podcast_episode("episode_1")
+    assert (episode.item_id, episode.podcast.item_id) == ("episode_1", "podcast_1")
+
+    audible_client_mock.get = AsyncMock(return_value={"product": {"asin": "unknown"}})
+    with pytest.raises(MediaNotFoundError):
+        await helper.get_podcast_episode("unknown")
 
 
 async def test_podcast_episodes_ranked_by_publication_datetime(helper: AudibleHelper) -> None:

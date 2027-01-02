@@ -224,8 +224,7 @@ class Audibleprovider(MusicProvider):
         if position == 0:
             if fully_played or is_playing:
                 return
-            if media_type == MediaType.AUDIOBOOK:
-                await self.helper.remember_progress_reset(prov_item_id)
+            await self.helper.remember_progress_reset(prov_item_id)
         lookup_acr = True
         if media_type == MediaType.AUDIOBOOK:
             library_instances = {
@@ -239,7 +238,7 @@ class Audibleprovider(MusicProvider):
         await self.helper.set_last_position(
             prov_item_id, position, media_type, lookup_acr=lookup_acr
         )
-        if fully_played and media_type == MediaType.AUDIOBOOK:
+        if fully_played:
             await self.helper.remember_finished(prov_item_id, utc_timestamp())
 
     async def get_resume_position(
@@ -248,11 +247,11 @@ class Audibleprovider(MusicProvider):
         """
         Return the resume position from Audible for the given item.
 
-        :param item_id: The provider item ID (ASIN) of the audiobook.
+        :param item_id: The provider item ID (ASIN) of the audiobook or podcast episode.
         :param media_type: The media type of the item.
         """
-        if media_type != MediaType.AUDIOBOOK:
-            raise NotImplementedError
+        if media_type == MediaType.PODCAST_EPISODE:
+            return await self.helper.get_episode_resume_position(item_id)
         return await self.helper.get_audible_resume_position(item_id)
 
     async def get_bookmarks(

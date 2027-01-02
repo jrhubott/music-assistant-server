@@ -21,10 +21,14 @@ Progress moves both ways between the Audible app and Music Assistant.
 - **From Audible:** the library sync marks finished books as played and sets the position of started
   ones. Audible's own time goes along, so the music controller keeps whichever progress is newer.
   Starting a book asks Audible for its position once more, so playback does not wait for a sync.
+  Podcast episodes are not part of the library, so their progress comes with the list of episodes.
 - **To Audible:** playback reports its position. Marking a book as unplayed sends position 0.
 
 Only books that were started, finished or already have progress in Music Assistant are looked up, in
-batches.
+batches. A podcast can have hundreds of finished episodes, so its list looks up a finished one only
+once. A second listen of it is noticed when the episode is played.
+
+The rules below hold for podcast episodes too.
 
 Music Assistant cannot clear the finished state of a book on Audible. It therefore remembers when a
 book was marked as unplayed, and ignores what Audible recorded before that.
