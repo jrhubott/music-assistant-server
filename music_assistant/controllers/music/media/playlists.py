@@ -102,6 +102,7 @@ from music_assistant.helpers.throttle_retry import (
     RequestPriority,
     is_rate_limit_error,
     request_priority,
+    set_request_priority,
 )
 from music_assistant.helpers.uri import create_uri, parse_uri
 from music_assistant.helpers.util import collect_cooperatively
@@ -2086,6 +2087,9 @@ class PlaylistController(MediaControllerBase[Playlist]):
         # the items are resolved as the user that asked for them, so what that user may not
         # see or play is not copied into the playlist through a task
         set_current_user(await self._task_user(user_id))
+        # the user waits on this add, so its lookups get a user action's retries rather than
+        # failing the whole add on a short rate limit the way background work gives up
+        set_request_priority(RequestPriority.NORMAL)
         total_requested = len(uris)
         update_current_task_progress(0, "Preparing playlist update")
         db_id = int(db_playlist_id)  # ensure integer

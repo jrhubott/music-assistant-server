@@ -28,6 +28,11 @@ from music_assistant.controllers.cache.helpers import forget_cached, use_cache
 from music_assistant.controllers.music.constants import CACHE_CATEGORY_LISTINGS
 from music_assistant.controllers.tasks.context import report_current_task_failure
 from music_assistant.controllers.webserver.helpers.auth_middleware import set_current_user
+from music_assistant.helpers.throttle_retry import (
+    RequestPriority,
+    current_priority,
+    set_request_priority,
+)
 from music_assistant.models.music_provider import MusicProvider
 from tests.common import set_music_source_access
 
@@ -680,3 +685,26 @@ async def test_an_account_that_can_not_forget_does_not_stop_the_others(
     listed = dict(zip(accounts, await _listed_by_all(mass, playlist, accounts), strict=True))
     assert listed.pop(failing) == ["t1", "t2"]
     assert list(listed.values()) == [["t1", "t2", "t3"]] * 2
+
+
+async def test_an_add_asked_for_by_the_user_is_not_paced_as_background_work(
+    mass: MusicAssistant,
+) -> None:
+    """A playlist add makes its requests as a user action, though it runs as a task."""
+    provider = _EditablePlaylistProvider(mass, ["t1"])
+    priorities: list[RequestPriority] = []
+    add_tracks = provider.add_playlist_tracks
+
+    async def _recording_add(prov_playlist_id: str, prov_track_ids: list[str]) -> None:
+        priorities.append(current_priority())
+        await add_tracks(prov_playlist_id, prov_track_ids)
+
+    with (
+        _with_provider(mass, provider),
+        patch.object(provider, "add_playlist_tracks", side_effect=_recording_add),
+    ):
+        playlist = await _library_playlist(mass)
+        # a managed task starts every job at low priority
+        set_request_priority(RequestPriority.LOW)
+        await _add(mass, playlist, "t2")
+    assert priorities == [RequestPriority.NORMAL]
