@@ -2993,9 +2993,10 @@ class StreamsController(CoreController):
                 # only a planned fade slows the end of the track down
                 frames += SMART_FADE_STRETCH * output_format.sample_rate
                 end_ms += SMART_FADE_STRETCH * 1000
-        if mix_mode is None:
-            return frames, None
         session_id = request.match_info["session_id"]
+        if mix_mode is None:
+            self.audio.note_item_start(queue_item, session_id, plain=True)
+            return frames, None
         mix = MixedTrack(
             pcm_format,
             end_ms,
@@ -3851,6 +3852,7 @@ class StreamsController(CoreController):
             )
         else:
             # no crossfade, just a regular single item stream
+            self.audio.note_item_start(queue_item, session_id, plain=True)
             audio_input = self.audio.get_queue_item_stream(
                 queue_item=queue_item,
                 pcm_format=pcm_format,
