@@ -647,16 +647,19 @@ class MusicbrainzProvider(MetadataProvider):
         )
 
     async def get_track_metadata(self, track: Track) -> MediaItemMetadata | None:
-        """Surface MusicBrainz genres of a track's recording."""
+        """Surface MusicBrainz genres and first release date of a track's recording."""
         if not track.mbid:
             return None
         try:
             recording = await self.get_recording_details(track.mbid)
         except InvalidDataError:
             return None
-        if not (genres := _genre_names(recording.genres)):
+        genres = _genre_names(recording.genres)
+        # a track has no year of its own to hold a date that is not precise to the day
+        release_date = _release_datetime(recording.first_release_date, allow_partial=True)
+        if not genres and not release_date:
             return None
-        return MediaItemMetadata(genres=genres)
+        return MediaItemMetadata(genres=genres, release_date=release_date)
 
     async def get_recording_details(self, recording_id: str) -> MusicBrainzRecording:
         """Get Recording details by providing a MusicBrainz Recording Id."""
@@ -1917,13 +1920,16 @@ def _is_various_artists_release(release: dict[str, Any]) -> bool:
     )
 
 
-def _release_datetime(release_date: str | None) -> datetime | None:
+def _release_datetime(release_date: str | None, allow_partial: bool = False) -> datetime | None:
     """
-    Return a MusicBrainz date as a datetime, when it is a full date.
+    Return a MusicBrainz date as a datetime.
 
     :param release_date: MusicBrainz date, as a year, year-month or full date.
-    :return: The date, or None if it is absent or not precise to the day.
+    :param allow_partial: Take the first day of a date that only holds a year or a month.
+    :return: The date, or None if it is absent or not precise enough.
     """
+    if release_date and allow_partial:
+        release_date = f"{release_date}-01-01"[: len("YYYY-MM-DD")]
     if not release_date or len(release_date) != len("YYYY-MM-DD"):
         return None
     try:

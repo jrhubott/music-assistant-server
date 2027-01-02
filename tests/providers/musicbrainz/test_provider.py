@@ -3110,6 +3110,31 @@ async def test_track_metadata_surfaces_the_recording_genres() -> None:
     assert await provider.get_track_metadata(_track_item()) is None
 
 
+@pytest.mark.parametrize(
+    ("first_release_date", "expected"),
+    [
+        ("1971-11-08", datetime(1971, 11, 8, tzinfo=UTC)),
+        ("1971-11", datetime(1971, 11, 1, tzinfo=UTC)),
+        ("1971", datetime(1971, 1, 1, tzinfo=UTC)),
+    ],
+)
+async def test_track_metadata_surfaces_the_recording_first_release_date(
+    first_release_date: str, expected: datetime
+) -> None:
+    """A track gets the first release date of its recording, also one that is only a year."""
+    lookup = {**_recording_lookup("rec-1"), "first-release-date": first_release_date}
+    provider, get_data = _routed_provider({"recording/rec-1": lookup})
+
+    metadata = await provider.get_track_metadata(
+        _track_item(external_ids={(ExternalID.MB_RECORDING, "rec-1")})
+    )
+
+    assert metadata is not None
+    assert metadata.release_date == expected
+    assert metadata.genres is None
+    assert _requested(get_data) == ["recording/rec-1"]
+
+
 async def test_artist_metadata_includes_genres_and_current_typed_links() -> None:
     """An artist gets its MusicBrainz genres and its current Discogs and homepage links."""
     lookup = _artist_lookup()
