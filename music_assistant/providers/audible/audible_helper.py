@@ -35,6 +35,7 @@ from music_assistant_models.enums import (
     StreamType,
 )
 from music_assistant_models.errors import (
+    AudioError,
     LoginFailed,
     MediaNotFoundError,
     ProviderUnavailableError,
@@ -382,6 +383,8 @@ class AudibleHelper:
 
         :param asin: The ASIN of the content.
         :param media_type: The type of media (audiobook or podcast episode).
+        :raises ValueError: When Audible does not offer the content.
+        :raises AudioError: When the request failed, which says nothing about the content.
         """
         if not asin:
             self.logger.error("Invalid ASIN provided to get_stream")
@@ -448,9 +451,14 @@ class AudibleHelper:
             content_type = (
                 ContentType.MP3 if media_type == MediaType.PODCAST_EPISODE else ContentType.AAC
             )
-        except Exception as exc:
+        except RateLimited, RetriesExhausted:
+            raise
+        except (audible.exceptions.NotFoundError, ValueError) as exc:
             self.logger.error("Error getting stream details for ASIN %s: %s", asin, exc)
             raise ValueError(f"Failed to get stream details: {exc}") from exc
+        except Exception as exc:
+            self.logger.error("Audible request failed for ASIN %s: %s", asin, exc)
+            raise AudioError(f"Audible request failed for {asin}: {exc}") from exc
 
         return StreamDetails(
             provider=self.provider_instance,
@@ -533,7 +541,13 @@ class AudibleHelper:
             self.logger.error(
                 "Connection error while reporting position for ASIN %s: %s", asin, exc
             )
-        except (audible.exceptions.RequestError, RetriesExhausted, RateLimited, ValueError) as exc:
+        except (
+            audible.exceptions.RequestError,
+            AudioError,
+            RetriesExhausted,
+            RateLimited,
+            ValueError,
+        ) as exc:
             self.logger.error("Unexpected error reporting position for ASIN %s: %s", asin, exc)
 
     async def get_audible_resume_position(self, asin: str) -> tuple[bool, int, datetime | None]:
@@ -1405,7 +1419,7 @@ class AudibleHelper:
         )
         if release_date := audiobook_data.get("release_date"):
             with suppress(ValueError):
-                parsed_date = datetime.strptime(release_date, "%Y-%m-%d").astimezone(UTC)
+                parsed_date = datetime.strptime(release_date, "%Y-%m-%d").replace(tzinfo=UTC)
                 book.metadata.release_date = parsed_date
 
         # Set review if available

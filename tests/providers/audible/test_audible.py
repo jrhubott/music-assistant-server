@@ -2,6 +2,7 @@
 
 import json
 import logging
+import time
 from collections.abc import AsyncGenerator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -14,6 +15,7 @@ import pytest
 from music_assistant_models.auth import User, UserRole
 from music_assistant_models.enums import ArtistType, MediaType
 from music_assistant_models.errors import (
+    AudioError,
     MediaNotFoundError,
     ProviderUnavailableError,
     RateLimited,
@@ -781,6 +783,54 @@ async def test_report_audiobook_progress_across_accounts(
             body={"acr": "acr", "asin": asin, "position_ms": 60000},
             response_callback=ANY,
         )
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [
+        (_status_error(audible.exceptions.NotFoundError, 404), MediaNotFoundError),
+        ({"content_license": {"status_code": "Denied"}}, MediaNotFoundError),
+        (_status_error(audible.exceptions.ServerError, 503), AudioError),
+        (_status_error(audible.exceptions.Unauthorized, 401), AudioError),
+        (audible.exceptions.NetworkError(), AudioError),
+        # an expired login is renewed within the request
+        (KeyError("access_token"), AudioError),
+        (RetriesExhausted("rate limit"), RetriesExhausted),
+    ],
+    ids=["not-found", "denied", "server-error", "unauthorized", "network", "login", "rate-limit"],
+)
+async def test_only_content_audible_does_not_offer_is_not_found(
+    provider: Audibleprovider,
+    helper: AudibleHelper,
+    audible_client_mock: AsyncMock,
+    answer: Exception | dict[str, Any],
+    expected: type[Exception],
+) -> None:
+    """A failed request does not report a book as gone, which would mark it unavailable."""
+    provider.helper = helper
+    audible_client_mock.post.side_effect = [answer, answer]
+
+    with pytest.raises(expected):
+        await provider.get_stream_details("book_1", MediaType.AUDIOBOOK)
+    # a position that cannot be reported does not disturb the playback
+    await helper.set_last_position("book_1", 30)
+    audible_client_mock.put.assert_not_awaited()
+
+
+async def test_release_date_does_not_depend_on_the_time_zone(
+    helper: AudibleHelper, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A book released on January 1st does not move to the year before."""
+    try:
+        with monkeypatch.context() as patched:
+            patched.setenv("TZ", "Europe/Berlin")
+            time.tzset()
+            book = helper._parse_audiobook(
+                {"asin": "book_1", "title": "Book", "release_date": "2024-01-01"}
+            )
+    finally:
+        time.tzset()
+    assert book.metadata.release_date == datetime(2024, 1, 1, tzinfo=UTC)
 
 
 async def test_every_api_request_takes_a_throttler_slot(
