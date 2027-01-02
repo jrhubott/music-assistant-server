@@ -89,8 +89,8 @@ async def test_no_change_resync_is_hydration_free(e2e_mass: MusicAssistant) -> N
                 patch.object(item_cls, "from_dict", side_effect=item_cls.from_dict)
             )
             from_dict_spies[item_cls.__name__] = spy
-        # the podcast episodes precache legitimately hydrates each podcast once per
-        # sync (pre-existing behavior), so podcasts are bounded rather than zero
+        # the podcast episodes precache and the refresh of the latest episodes row each
+        # hydrate every podcast once per sync, so podcasts are bounded rather than zero
         podcast_spy = stack.enter_context(
             patch.object(Podcast, "from_dict", side_effect=Podcast.from_dict)
         )
@@ -106,7 +106,7 @@ async def test_no_change_resync_is_hydration_free(e2e_mass: MusicAssistant) -> N
         assert spy.call_count == 0, (
             f"{name}.from_dict called {spy.call_count}x during no-change re-sync"
         )
-    assert podcast_spy.call_count <= counts_before[mass.music.podcasts.media_type]
+    assert podcast_spy.call_count <= 2 * counts_before[mass.music.podcasts.media_type]
 
     # the library contents must be unchanged
     for ctrl in controllers:
