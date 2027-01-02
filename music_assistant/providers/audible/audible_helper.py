@@ -77,13 +77,17 @@ from music_assistant.mass import MusicAssistant
 
 CACHE_DOMAIN = "audible"
 CACHE_CATEGORY_API = 0
-CACHE_CATEGORY_AUDIOBOOK = 1
 CACHE_CATEGORY_CHAPTERS = 2
 CACHE_CATEGORY_PODCAST = 3
 CACHE_CATEGORY_PODCAST_EPISODES = 4
 CACHE_CATEGORY_PROGRESS_RESET = 5
 CACHE_CATEGORY_FINISHED = 6
 CACHE_CATEGORY_AUTHOR_ASINS = 8
+# not 1: earlier versions kept books without their series there for 30 days
+CACHE_CATEGORY_AUDIOBOOK = 9
+
+# spares the repeated lookups of a book that is opened and played
+AUDIOBOOK_CACHE_EXPIRATION = 60 * 60
 
 # Content delivery types
 AUDIOBOOK_CONTENT_TYPES = ("SinglePartBook", "MultiPartBook")
@@ -325,25 +329,24 @@ class AudibleHelper:
                 self._set_progress(book, last_position, finished=finished, finish_time=finish_time)
             yield book
 
-    async def get_audiobook(self, asin: str, use_cache: bool = True) -> Audiobook:
+    async def get_audiobook(self, asin: str) -> Audiobook:
         """
         Fetch the full audiobook by asin with all details including chapters.
 
         This method fetches complete audiobook details including chapters and resume position.
         Use this when the user requests full details for a specific audiobook.
         """
-        if use_cache:
-            cached_book = await self.mass.cache.get(
-                key=asin,
-                provider=self.provider_instance,
-                category=CACHE_CATEGORY_AUDIOBOOK,
-                default=None,
-            )
-            if cached_book is not None:
-                book = self._parse_audiobook(cached_book)
-                # Enrich with chapters and resume position
-                await self._enrich_audiobook(book, asin)
-                return book
+        cached_book = await self.mass.cache.get(
+            key=asin,
+            provider=self.provider_instance,
+            category=CACHE_CATEGORY_AUDIOBOOK,
+            default=None,
+        )
+        if cached_book is not None:
+            book = self._parse_audiobook(cached_book)
+            # Enrich with chapters and resume position
+            await self._enrich_audiobook(book, asin)
+            return book
         response = await self._call_api(
             f"library/{asin}",
             response_groups="""
@@ -364,6 +367,7 @@ class AudibleHelper:
             provider=self.provider_instance,
             category=CACHE_CATEGORY_AUDIOBOOK,
             data=item_data,
+            expiration=AUDIOBOOK_CACHE_EXPIRATION,
         )
         book = self._parse_audiobook(item_data)
         # Enrich with chapters and resume position

@@ -1378,3 +1378,33 @@ async def test_failed_bookmark_lookup_returns_no_bookmarks(
     assert [x for x in warnings if "bookmarks of book_1" in x] == warnings
     assert warning in "".join(warnings)
     assert bool(warnings) == bool(warning)
+
+
+async def test_book_details_are_requested_once_until_a_refresh(
+    provider: Audibleprovider,
+    helper: AudibleHelper,
+    audible_client_mock: AsyncMock,
+    music_mass: MusicAssistant,
+) -> None:
+    """Opening a book again uses the kept details, a refresh asks Audible."""
+    await music_mass.cache._setup_database()
+    helper.mass = music_mass
+    provider.helper = helper
+    titles = iter(["Old title", "New title"])
+    # kept by an earlier version
+    await music_mass.cache.set(
+        "book_1",
+        {"asin": "book_1", "title": "No series"},
+        provider="audible_test",
+        category=1,
+    )
+
+    async def get(path: str, **_: Any) -> dict[str, Any]:
+        return {"item": {"asin": "book_1", "title": next(titles)}} if "library/" in path else {}
+
+    audible_client_mock.get = AsyncMock(side_effect=get)
+
+    assert (await provider.get_audiobook("book_1")).name == "Old title"
+    assert (await provider.get_audiobook("book_1")).name == "Old title"
+    async with music_mass.cache.handle_refresh(True):
+        assert (await provider.get_audiobook("book_1")).name == "New title"
