@@ -27,7 +27,12 @@ from music_assistant.helpers.util import (
     parse_title_and_version,
 )
 
-from .constants import BLOBSTORE_DOMAIN, MAX_ARTWORK_DIMENSION, UNKNOWN_PLAYLIST_NAME
+from .constants import (
+    BLOBSTORE_DOMAIN,
+    MAX_ARTWORK_DIMENSION,
+    UNKNOWN_PLAYLIST_NAME,
+    UNKNOWN_PLAYLIST_OWNER,
+)
 from .helpers.utils import is_library_id
 
 if TYPE_CHECKING:
@@ -332,11 +337,15 @@ def parse_playlist(
         or raw_playlist_id
     )
     is_editable = can_edit_hint if can_edit_hint is not None else attributes.get("canEdit", False)
+    # Apple names no curator on the account's own unshared playlists, such as Favorite Songs
+    default_owner = (
+        provider.account_name if is_library_id(raw_playlist_id) else UNKNOWN_PLAYLIST_OWNER
+    )
     playlist = Playlist(
         item_id=playlist_id,
         provider=provider.instance_id,
         name=attributes.get("name", UNKNOWN_PLAYLIST_NAME),
-        owner=attributes.get("curatorName", "me"),
+        owner=attributes.get("curatorName") or default_owner,
         provider_mappings={
             ProviderMapping(
                 item_id=playlist_id,

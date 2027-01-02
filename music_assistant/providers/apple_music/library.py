@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from contextlib import suppress
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, cast
@@ -12,7 +13,11 @@ from music_assistant_models.media_items import Track
 
 from music_assistant.controllers.cache import use_cache
 
-from .constants import CACHE_CATEGORY_PURCHASE_ON_SALE, PURCHASE_ON_SALE_CACHE_EXPIRATION
+from .constants import (
+    CACHE_CATEGORY_PURCHASE_ON_SALE,
+    PURCHASE_ON_SALE_CACHE_EXPIRATION,
+    UNKNOWN_PLAYLIST_OWNER,
+)
 from .helpers.utils import is_catalog_id, is_library_id, translate_media_type_to_apple_type
 from .parsers import parse_album, parse_artist, parse_playlist, parse_track
 
@@ -140,6 +145,8 @@ class AppleMusicLibraryManager:
         rating_library_response = await self.api.get_ratings(
             playlist_library_item_ids, MediaType.PLAYLIST
         )
+        own_names: Counter[str] = Counter()
+        library_only_items: list[dict[str, Any]] = []
         for item in playlist_items:
             is_favourite = rating_library_response.get(item["id"])
             # Fetch catalog metadata, but keep library ID for write operations.
@@ -152,11 +159,24 @@ class AppleMusicLibraryManager:
                 )
                 # The catalog resource has no dateAdded, so carry it over from the listing row.
                 _set_date_added(playlist, item)
+                # an editable playlist is the account's own, unless others collaborate on it
+                if (
+                    item["attributes"].get("canEdit")
+                    and not item["attributes"].get("hasCollaboration")
+                    and playlist.owner != UNKNOWN_PLAYLIST_OWNER
+                ):
+                    own_names[playlist.owner] += 1
                 yield playlist
             elif item and item["id"]:
-                playlist = parse_playlist(self.provider, item, is_favourite)
-                _set_date_added(playlist, item)
-                yield playlist
+                library_only_items.append(item)
+        # Apple has no endpoint for the user's name, but shows it on the playlists they shared.
+        # the other playlists carry no owner, so they wait until the name is known
+        if own_names:
+            await self.provider.remember_account_name(own_names.most_common(1)[0][0])
+        for item in library_only_items:
+            playlist = parse_playlist(self.provider, item, rating_library_response.get(item["id"]))
+            _set_date_added(playlist, item)
+            yield playlist
 
     async def get_sync_marker(self, media_type: MediaType) -> str:
         """
