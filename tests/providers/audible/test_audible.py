@@ -1314,3 +1314,67 @@ async def test_sync_turns_stored_names_into_artists(
                 "author:Jane Doe", instance_id
             )
         assert [book.item_id for book in books] == [item_id]
+
+
+async def test_bookmarks_are_named_by_the_note_or_clip_at_their_position(
+    helper: AudibleHelper, audible_client_mock: AsyncMock
+) -> None:
+    """A bookmark takes a clip's title at its start, else a note's text, else its position."""
+    audible_client_mock.get.return_value = {
+        "payload": {
+            "records": [
+                {"type": "audible.bookmark", "startPosition": "65000.0"},
+                {"type": "audible.bookmark", "startPosition": "3725000"},
+                {"type": "audible.note", "startPosition": "3725000", "text": "Plot twist"},
+                {"type": "audible.bookmark", "startPosition": "7200000"},
+                {"type": "audible.note", "startPosition": "7200000", "text": "Remember"},
+                {
+                    "type": "audible.clip",
+                    "startPosition": "7200000",
+                    "endPosition": "7260000",
+                    "metadata": {"title": "Best scene", "note": "Remember"},
+                },
+                {"type": "audible.bookmark", "startPosition": "7300000"},
+                {"type": "audible.bookmark"},
+                {"type": "audible.last_heard", "startPosition": "9000000"},
+                {"type": "audible.note", "startPosition": "100", "text": "No bookmark"},
+            ]
+        }
+    }
+
+    bookmarks = await helper.get_bookmarks("book_1")
+
+    assert [(x.name, x.start, x.item_id) for x in bookmarks] == [
+        ("01:05", 65.0, "book_1"),
+        ("Plot twist", 3725.0, "book_1"),
+        ("Best scene", 7200.0, "book_1"),
+        ("02:01:40", 7300.0, "book_1"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("answer", "warning"),
+    [
+        (_status_error(audible.exceptions.NotFoundError, 404), ""),
+        (_status_error(audible.exceptions.UnexpectedError, 500), "Could not get"),
+        (_status_error(audible.exceptions.RatelimitError, 429), "Could not get"),
+        ("<html>", "Unexpected answer"),
+    ],
+    ids=["no-annotations", "failure", "rate-limit", "no-json"],
+)
+async def test_failed_bookmark_lookup_returns_no_bookmarks(
+    helper: AudibleHelper,
+    audible_client_mock: AsyncMock,
+    caplog: pytest.LogCaptureFixture,
+    answer: audible.exceptions.StatusError | str,
+    warning: str,
+) -> None:
+    """A failed lookup does not raise or wait, which would hold back the bookmarks stored in MA."""
+    audible_client_mock.get.side_effect = [answer]
+
+    assert await helper.get_bookmarks("book_1") == []
+    assert audible_client_mock.get.await_count == 1
+    warnings = [x.getMessage() for x in caplog.records if x.levelno == logging.WARNING]
+    assert [x for x in warnings if "bookmarks of book_1" in x] == warnings
+    assert warning in "".join(warnings)
+    assert bool(warnings) == bool(warning)

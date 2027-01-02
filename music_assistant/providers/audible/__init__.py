@@ -35,6 +35,7 @@ if TYPE_CHECKING:
     )
     from music_assistant_models.media_items import (
         Artist,
+        MediaItemBookmark,
         MediaItemType,
         Podcast,
         PodcastEpisode,
@@ -56,6 +57,8 @@ SUPPORTED_FEATURES = {
     ProviderFeature.LIBRARY_AUDIOBOOKS,
     ProviderFeature.LIBRARY_PODCASTS,
     ProviderFeature.LIBRARY_ARTISTS,  # authors/ narrators
+    # read only: writing goes through an undocumented api
+    ProviderFeature.AUDIOBOOK_BOOKMARKS,
 }
 
 
@@ -251,6 +254,12 @@ class Audibleprovider(MusicProvider):
         if media_type != MediaType.AUDIOBOOK:
             raise NotImplementedError
         return await self.helper.get_audible_resume_position(item_id)
+
+    async def get_bookmarks(
+        self, media_type: MediaType, prov_item_id: str
+    ) -> list[MediaItemBookmark]:
+        """Get the user's bookmarks of the given audiobook."""
+        return await self.helper.get_bookmarks(prov_item_id)
 
     async def unload(self, is_removed: bool = False) -> None:
         """

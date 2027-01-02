@@ -32,3 +32,18 @@ book was marked as unplayed, and ignores what Audible recorded before that.
 Audible may keep the finished state during a second listen, and a book can be marked as finished in
 the app at any position. Music Assistant therefore remembers when a finished book was last heard.
 Only a later position well before the end counts as a second listen.
+
+## Bookmarks
+
+Bookmarks set in the Audible app are listed next to those added in Music Assistant. They are read
+only. Bookmarks added in Music Assistant stay there, because Audible's way to write them is
+undocumented.
+
+Only audiobooks have Audible bookmarks. A clip or note without a bookmark at its position is not
+listed.
+
+Audible bookmarks have no name. The title of a clip or the text of a note at the same position names
+them, otherwise they are called by their position.
+
+The address the bookmarks come from is unofficial and documented for the US marketplace only. When
+it fails, the log has a warning and only the bookmarks stored in Music Assistant are listed.

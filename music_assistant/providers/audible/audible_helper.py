@@ -46,6 +46,7 @@ from music_assistant_models.media_items import (
     Audiobook,
     AudioFormat,
     ItemMapping,
+    MediaItemBookmark,
     MediaItemChapter,
     MediaItemCollection,
     MediaItemImage,
@@ -70,6 +71,7 @@ from music_assistant.helpers.throttle_retry import (
     parse_retry_after,
     throttle_with_retries,
     with_request_priority,
+    without_rate_limit_waits,
 )
 from music_assistant.mass import MusicAssistant
 
@@ -106,6 +108,9 @@ PROGRESS_STATE_EXPIRATION = 10 * 365 * 24 * 60 * 60
 END_MARGIN_SECONDS = 60
 # only a later position before this share of the running time is a second listen
 FINISHED_MIN_SHARE = 0.95
+
+# bookmarks, notes and clips of a book; unofficial, documented for the US marketplace only
+SIDECAR_URL = "https://cde-ta-g7g.amazon.com/FionaCDEServiceEngine/sidecar"
 
 _AUTH_CACHE: dict[str, audible.Authenticator] = {}
 
@@ -560,6 +565,62 @@ class AudibleHelper:
         :param timestamp: When the audiobook was last heard (epoch seconds).
         """
         await self._remember_time(asin, CACHE_CATEGORY_FINISHED, timestamp)
+
+    async def get_bookmarks(self, asin: str) -> list[MediaItemBookmark]:
+        """
+        Get the user's bookmarks of an audiobook.
+
+        :param asin: The audiobook's ASIN.
+        """
+        try:
+            # the listing of the bookmarks stored in Music Assistant waits for this
+            with without_rate_limit_waits():
+                response = await self._request(
+                    "get", SIDECAR_URL, params={"type": "AUDI", "key": asin}
+                )
+        except audible.exceptions.NotFoundError:
+            # Audible answers 404 for a book without bookmarks, notes or clips
+            return []
+        except (audible.exceptions.RequestError, RetriesExhausted, RateLimited) as exc:
+            # raising would also hide the bookmarks stored in Music Assistant
+            self.logger.warning("Could not get the Audible bookmarks of %s: %s", asin, exc)
+            return []
+        payload = response.get("payload") if isinstance(response, dict) else None
+        if not isinstance(payload, dict):
+            self.logger.warning("Unexpected answer for the Audible bookmarks of %s", asin)
+            return []
+        records = [x for x in payload.get("records") or [] if isinstance(x, dict)]
+        # a bookmark carries no name: a clip's title at its position names it, else a note
+        names: dict[int, str] = {}
+        for record in records:
+            if (start_ms := _start_ms(record)) is None:
+                continue
+            metadata = record.get("metadata")
+            if not isinstance(metadata, dict):
+                metadata = {}
+            if record.get("type") == "audible.clip" and metadata.get("title"):
+                names[start_ms] = str(metadata["title"])
+            elif name := record.get("text") or metadata.get("note"):
+                names.setdefault(start_ms, str(name))
+        bookmarks: list[MediaItemBookmark] = []
+        for record in records:
+            if record.get("type") != "audible.bookmark" or (start_ms := _start_ms(record)) is None:
+                continue
+            # unnamed, it is called by its position, like a bookmark added in Music Assistant
+            hours, rest = divmod(start_ms // 1000, 3600)
+            minutes, seconds = divmod(rest, 60)
+            position = (
+                f"{hours:02}:{minutes:02}:{seconds:02}" if hours else f"{minutes:02}:{seconds:02}"
+            )
+            bookmarks.append(
+                MediaItemBookmark(
+                    name=names.get(start_ms) or position,
+                    start=start_ms / 1000,
+                    provider_instance=self.provider_instance,
+                    item_id=asin,
+                )
+            )
+        return bookmarks
 
     async def get_library_podcasts(self) -> AsyncGenerator[Podcast]:
         """Fetch podcasts from the user's library with pagination."""
@@ -1546,6 +1607,14 @@ def _parse_contributors(contributors: list[dict[str, Any]] | None) -> dict[str, 
     return {
         name: asin for name, asin in asins.items() if not CONTRIBUTOR_ROLE_SEPARATOR.search(name)
     } or asins
+
+
+def _start_ms(record: dict[str, Any]) -> int | None:
+    """Return the start of a bookmark, note or clip in milliseconds, None if it has none."""
+    try:
+        return int(float(record["startPosition"]))
+    except KeyError, TypeError, ValueError:
+        return None
 
 
 def _html_to_txt(html_text: str) -> str:
