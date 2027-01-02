@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import logging
 from typing import Any
 from unittest.mock import MagicMock
@@ -46,6 +47,12 @@ PCM_S16 = AudioFormat(
     sample_rate=44100,
     bit_depth=16,
     channels=2,
+)
+# development builds of the server also ask whether a smart crossfade is planned
+BUILD_ARGS: dict[str, Any] = (
+    {"with_analysis": True}
+    if "with_analysis" in inspect.signature(SmartFadesMixer.build).parameters
+    else {}
 )
 NORMAL_DB = SEGUE_POINT_THRESHOLDS_DB[SEGUE_POINT_NORMAL]
 
@@ -186,6 +193,7 @@ class TestRadioSegueBuild:
             mode=CrossfadeMode.STANDARD_CROSSFADE,
             fade_out_data=_tone(8, -14),
             fade_in_bytes_len=PCM.pcm_sample_size * 8,
+            **BUILD_ARGS,
         )
         assert isinstance(fade, StandardCrossFade)
         assert fade.timing_info.crossfade_duration == pytest.approx(8.0)
@@ -205,6 +213,7 @@ class TestRadioSegueBuild:
             mode=CrossfadeMode.STANDARD_CROSSFADE,
             fade_out_data=_tone(5, -14) + _tone(3, -34),
             fade_in_bytes_len=PCM.pcm_sample_size * 8,
+            **BUILD_ARGS,
         )
         assert isinstance(fade, StandardCrossFade)
         assert fade.timing_info.crossfade_duration == pytest.approx(3.0, abs=0.11)
@@ -224,6 +233,7 @@ class TestRadioSegueBuild:
             mode=CrossfadeMode.STANDARD_CROSSFADE,
             fade_out_data=_tone(8, -14),
             fade_in_bytes_len=PCM.pcm_sample_size * 8,
+            **BUILD_ARGS,
         )
         assert fade.timing_info.crossfade_duration == pytest.approx(
             RADIO_SEGUE_MIN_OVERLAP, abs=0.01
@@ -246,6 +256,7 @@ class TestRadioSegueBuild:
             mode=CrossfadeMode.STANDARD_CROSSFADE,
             fade_out_data=_tone(6, -14) + _tone(2, -34),
             fade_in_bytes_len=PCM.pcm_sample_size * 8,
+            **BUILD_ARGS,
         )
         assert fade.timing_info.crossfade_duration == pytest.approx(2.6, abs=0.11)
         # the incoming track is not trimmed, so its playback position stays exact
@@ -265,6 +276,7 @@ class TestRadioSegueBuild:
             mode=CrossfadeMode.STANDARD_CROSSFADE,
             fade_out_data=_tone(2, -14) + _tone(6, -34),
             fade_in_bytes_len=PCM.pcm_sample_size * 4,
+            **BUILD_ARGS,
         )
         assert fade.timing_info.crossfade_duration == pytest.approx(4.0)
         assert isinstance(fade, StandardCrossFade)
@@ -280,6 +292,8 @@ class TestRadioSegueBuild:
         monkeypatch.setattr(
             mixer, "_build_smart_crossfade", _async_return((None, None)), raising=True
         )
+        # not every server version has this step before the plain crossfade
+        monkeypatch.setattr(mixer, "_build_fitted_crossfade", _async_return(None), raising=False)
         fade = await mixer.build(
             fade_in_streamdetails=_streamdetails("in"),
             fade_out_streamdetails=_streamdetails("out"),
@@ -288,6 +302,7 @@ class TestRadioSegueBuild:
             mode=CrossfadeMode.SMART_CROSSFADE,
             fade_out_data=_tone(5, -14) + _tone(3, -34),
             fade_in_bytes_len=PCM.pcm_sample_size * 8,
+            **BUILD_ARGS,
         )
         assert isinstance(fade, StandardCrossFade)
         assert fade.fadein_curve == "qsin"
@@ -311,6 +326,7 @@ class TestRadioSegueMix:
             mode=CrossfadeMode.STANDARD_CROSSFADE,
             fade_out_data=fade_out,
             fade_in_bytes_len=len(fade_in),
+            **BUILD_ARGS,
         )
         mixed = bytearray()
         async for chunk in mixer.mix(
